@@ -7,6 +7,17 @@
   (dateChange)="selectDate($event)"
 />
 
+@if (selectedRoomId() !== undefined) {
+  <app-booking-form
+    class="d-block mb-4"
+    [form]="bookingForm"
+    [roomName]="selectedRoomName()"
+    [error]="createError()"
+    [success]="createSuccess()"
+    (submitted)="createBooking()"
+  />
+}
+
 <div aria-live="polite">
   @if (roomsError(); as message) {
     <div class="alert alert-danger" role="alert">Could not load rooms. {{ message }}</div>

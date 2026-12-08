@@ -1,4 +1,4 @@
-import { isIsoDate, todayUtc, utcDayOf } from './utc-date';
+import { isIsoDate, overlapsUtcDay, todayUtc, utcDayOf, utcInputToIso } from './utc-date';
 
 describe('utc-date', () => {
   it('todayUtc uses the UTC calendar day', () => {
@@ -15,5 +15,25 @@ describe('utc-date', () => {
     expect(isIsoDate('2026-13-40')).toBe(false);
     expect(isIsoDate('10.12.2026')).toBe(false);
     expect(isIsoDate(undefined)).toBe(false);
+  });
+
+  it('utcInputToIso treats a datetime-local value as UTC', () => {
+    expect(utcInputToIso('2026-12-10T09:00')).toBe('2026-12-10T09:00:00Z');
+    expect(utcInputToIso('2026-12-10T09:00:45')).toBe('2026-12-10T09:00:00Z');
+  });
+
+  it('overlapsUtcDay includes bookings that touch any part of the UTC day', () => {
+    const date = '2026-12-10';
+
+    expect(overlapsUtcDay('2026-12-10T09:00:00Z', '2026-12-10T10:00:00Z', date)).toBe(true);
+    expect(overlapsUtcDay('2026-12-09T23:00:00Z', '2026-12-10T01:00:00Z', date)).toBe(true);
+    expect(overlapsUtcDay('2026-12-10T23:00:00Z', '2026-12-11T01:00:00Z', date)).toBe(true);
+  });
+
+  it('overlapsUtcDay excludes bookings that only touch the day boundaries', () => {
+    const date = '2026-12-10';
+
+    expect(overlapsUtcDay('2026-12-09T23:00:00Z', '2026-12-10T00:00:00Z', date)).toBe(false);
+    expect(overlapsUtcDay('2026-12-11T00:00:00Z', '2026-12-11T01:00:00Z', date)).toBe(false);
   });
 });

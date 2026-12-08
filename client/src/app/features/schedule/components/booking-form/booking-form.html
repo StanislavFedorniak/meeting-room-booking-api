@@ -1,0 +1,82 @@
+<form novalidate aria-labelledby="new-booking-heading" (submit)="submit($event)">
+  <h2 id="new-booking-heading" class="h5 mb-3">
+    New booking
+    @if (roomName(); as name) {
+      in {{ name }}
+    }
+  </h2>
+
+  <div class="row g-3">
+    <div class="col-12">
+      <label for="booking-title" class="form-label">Title</label>
+      <input
+        id="booking-title"
+        type="text"
+        class="form-control"
+        aria-describedby="booking-title-errors"
+        [formField]="form().title"
+        [class.is-invalid]="showErrors(form().title)"
+        [attr.aria-invalid]="showErrors(form().title)"
+      />
+      <div id="booking-title-errors" class="invalid-feedback">
+        @for (error of form().title().errors(); track $index) {
+          <div>{{ error.message }}</div>
+        }
+      </div>
+    </div>
+
+    <div class="col-sm-6">
+      <label for="booking-start" class="form-label">Start (UTC)</label>
+      <input
+        id="booking-start"
+        type="datetime-local"
+        class="form-control"
+        aria-describedby="booking-start-errors"
+        [formField]="form().start"
+        [class.is-invalid]="showErrors(form().start)"
+        [attr.aria-invalid]="showErrors(form().start)"
+      />
+      <div id="booking-start-errors" class="invalid-feedback">
+        @for (error of form().start().errors(); track $index) {
+          <div>{{ error.message }}</div>
+        }
+      </div>
+    </div>
+
+    <div class="col-sm-6">
+      <label for="booking-end" class="form-label">End (UTC)</label>
+      <input
+        id="booking-end"
+        type="datetime-local"
+        class="form-control"
+        aria-describedby="booking-end-errors"
+        [formField]="form().end"
+        [class.is-invalid]="showErrors(form().end)"
+        [attr.aria-invalid]="showErrors(form().end)"
+      />
+      <div id="booking-end-errors" class="invalid-feedback">
+        @for (error of form().end().errors(); track $index) {
+          <div>{{ error.message }}</div>
+        }
+      </div>
+    </div>
+  </div>
+
+  <button type="submit" class="btn btn-primary mt-3" [disabled]="submitDisabled()">
+    @if (state().submitting()) {
+      <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+    }
+    Book room
+  </button>
+
+  <div aria-live="polite">
+    @if (error(); as message) {
+      <div class="alert alert-danger mt-3 mb-0" role="alert">
+        Could not create the booking. {{ message }}
+      </div>
+    }
+    @if (success(); as message) {
+      <div class="alert alert-success mt-3 mb-0">{{ message }}</div>
+    }
+  </div>
+</form>
