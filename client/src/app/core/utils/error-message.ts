@@ -24,6 +24,27 @@ export function errorMessage(error: unknown): string {
   return [problem.title, ...details].join(' ');
 }
 
+export function problemFieldErrors(error: unknown): Record<string, string[]> {
+  const httpError = findHttpError(error);
+  const problem = httpError?.error as ProblemDetails | null | undefined;
+  if (httpError?.status !== 400 || !problem || typeof problem !== 'object' || !problem.errors) {
+    return {};
+  }
+
+  const fieldErrors: Record<string, string[]> = {};
+  for (const [key, messages] of Object.entries(problem.errors)) {
+    const field = fieldName(key);
+    fieldErrors[field] = [...(fieldErrors[field] ?? []), ...messages];
+  }
+
+  return fieldErrors;
+}
+
+function fieldName(key: string): string {
+  const name = key.replace(/^\$\./, '');
+  return name.charAt(0).toLowerCase() + name.slice(1);
+}
+
 function findHttpError(error: unknown): HttpErrorResponse | undefined {
   if (error instanceof HttpErrorResponse) {
     return error;

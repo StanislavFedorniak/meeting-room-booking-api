@@ -10,3 +10,10 @@ export interface Booking {
   createdAtUtc: string;
   cancelledAtUtc: string | null;
 }
+
+export interface CreateBooking {
+  roomId: number;
+  title: string;
+  start: string;
+  end: string;
+}

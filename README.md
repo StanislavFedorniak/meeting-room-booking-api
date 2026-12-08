@@ -76,7 +76,7 @@ The API listens on `http://localhost:5080` and opens Swagger UI. The connection 
 
 ### Client
 
-The client is a single Angular screen: choose a room and a UTC date and see that day's active bookings. Start the API first (option A or B above), then:
+The client is a single Angular screen: choose a room and a UTC date, see that day's active bookings and book the room. Start the API first (option A or B above), then:
 
 ```bash
 cd client
@@ -86,6 +86,12 @@ npm start
 
 Open http://localhost:4200. The selected room and date are kept in the URL (`/?roomId=2&date=2026-12-10`), so a reload or a shared link opens the same schedule. Times are shown in UTC, with the browser's local time below them.
 
+To book the selected room, fill in the "New booking" form: title, start and end. **Start and end are entered in UTC**, the same as the schedule date. By default they are 09:00–10:00 on the selected day. Create a booking that spans midnight by setting the end on the next day.
+
+- The form checks the same rules as the API before sending: the title is required, cannot be blank and is at most 200 characters, and the end must be after the start. **Book room** stays disabled while the form is invalid or a request is in progress.
+- Validation errors returned by the API (400) are shown under the matching field. Other errors are shown above the form as one message: an overlap with an active booking (409), an unknown room (404) or an unreachable API.
+- A new booking that falls on the selected UTC day is added to the schedule immediately, without reloading it. If it is on another day, the confirmation names that day.
+
 The client calls the API at `http://localhost:5080` (set in `client/src/environments/environment.ts`). The API allows this origin through CORS: the allowed origins are listed under `Cors:AllowedOrigins` in `src/MeetingRoomBooking.Api/appsettings.Development.json`. No other origin is allowed.
 
 Client commands, run in `client/`:
@@ -94,7 +100,7 @@ Client commands, run in `client/`:
 |---|---|
 | `npm run lint` | ESLint (angular-eslint) |
 | `npm run build` | Production build into `client/dist/` |
-| `npm test -- --watch=false` | Unit tests (Vitest) for UTC date handling and API error messages |
+| `npm test -- --watch=false` | Unit tests (Vitest) for UTC date handling, API error messages and per-field validation errors |
 
 ### Database
 

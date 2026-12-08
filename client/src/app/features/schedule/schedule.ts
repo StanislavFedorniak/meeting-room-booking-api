@@ -1,28 +1,39 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { FieldTree, ValidationError, form, submit } from '@angular/forms/signals';
 import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 
-import { BookingsApi } from '../../core/services/bookings-api';
-import { RoomsApi } from '../../core/services/rooms-api';
-import { errorMessage } from '../../core/utils/error-message';
-import { isIsoDate, todayUtc } from '../../core/utils/utc-date';
+import { Booking } from '../../core/models/booking';
+import { BookingsService } from '../../core/services/bookings-service';
+import { RoomsService } from '../../core/services/rooms-service';
+import { errorMessage, problemFieldErrors } from '../../core/utils/error-message';
+import {
+  isIsoDate,
+  overlapsUtcDay,
+  todayUtc,
+  utcDayOf,
+  utcInputToIso,
+} from '../../core/utils/utc-date';
+import { BookingDraft, bookingDraftSchema, defaultBookingDraft } from './booking-draft';
+import { BookingForm } from './components/booking-form/booking-form';
 import { BookingTable } from './components/booking-table/booking-table';
 import { ScheduleFilters } from './components/schedule-filters/schedule-filters';
 
 @Component({
   selector: 'app-schedule',
-  imports: [BookingTable, ScheduleFilters],
+  imports: [BookingForm, BookingTable, ScheduleFilters],
   templateUrl: './schedule.html',
 })
 export class Schedule {
   private readonly router = inject(Router);
-  private readonly roomsApi = inject(RoomsApi);
-  private readonly bookingsApi = inject(BookingsApi);
+  private readonly roomsService = inject(RoomsService);
+  private readonly bookingsService = inject(BookingsService);
 
   readonly roomId = input<string>();
   readonly date = input<string>();
 
-  protected readonly rooms = rxResource({ stream: () => this.roomsApi.getRooms() });
+  protected readonly rooms = rxResource({ stream: () => this.roomsService.getRooms() });
   protected readonly roomList = computed(() => (this.rooms.hasValue() ? this.rooms.value() : []));
 
   protected readonly selectedRoomId = computed(() => {
@@ -41,7 +52,7 @@ export class Schedule {
       const roomId = this.selectedRoomId();
       return roomId === undefined ? undefined : { roomId, date: this.selectedDate() };
     },
-    stream: ({ params }) => this.bookingsApi.getRoomSchedule(params.roomId, params.date),
+    stream: ({ params }) => this.bookingsService.getRoomSchedule(params.roomId, params.date),
   });
 
   protected readonly roomsError = computed(() => {
@@ -53,6 +64,109 @@ export class Schedule {
     const error = this.bookings.error();
     return error ? errorMessage(error) : undefined;
   });
+
+  protected readonly selectedRoomName = computed(
+    () => this.roomList().find((room) => room.id === this.selectedRoomId())?.name,
+  );
+
+  private readonly draft = linkedSignal<string, BookingDraft>({
+    source: this.selectedDate,
+    computation: (date, previous) => ({
+      ...defaultBookingDraft(date),
+      title: previous?.value.title ?? '',
+    }),
+  });
+  protected readonly bookingForm = form(this.draft, bookingDraftSchema);
+
+  private readonly selection = computed(() => ({
+    roomId: this.selectedRoomId(),
+    date: this.selectedDate(),
+  }));
+  protected readonly createError = linkedSignal<unknown, string | undefined>({
+    source: this.selection,
+    computation: () => undefined,
+  });
+  protected readonly createSuccess = linkedSignal<unknown, string | undefined>({
+    source: this.selection,
+    computation: () => undefined,
+  });
+
+  protected async createBooking(): Promise<void> {
+    const roomId = this.selectedRoomId();
+    if (roomId === undefined) {
+      return;
+    }
+
+    this.createError.set(undefined);
+    this.createSuccess.set(undefined);
+
+    await submit(this.bookingForm, async (draftForm) => {
+      const draft = draftForm().value();
+      try {
+        const booking = await firstValueFrom(
+          this.bookingsService.createBooking({
+            roomId,
+            title: draft.title.trim(),
+            start: utcInputToIso(draft.start),
+            end: utcInputToIso(draft.end),
+          }),
+        );
+        this.showCreated(booking);
+        draftForm().reset(defaultBookingDraft(this.selectedDate()));
+        draftForm.title().focusBoundControl();
+        return undefined;
+      } catch (error: unknown) {
+        return this.submissionErrors(draftForm, error);
+      }
+    });
+  }
+
+  private showCreated(booking: Booking): void {
+    const isOnSelectedDay =
+      booking.roomId === this.selectedRoomId() &&
+      overlapsUtcDay(booking.startUtc, booking.endUtc, this.selectedDate());
+
+    if (isOnSelectedDay) {
+      this.bookings.update((bookings) =>
+        bookings
+          ? [...bookings, booking].sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc))
+          : bookings,
+      );
+      this.createSuccess.set(`Booking "${booking.title}" created.`);
+    } else {
+      this.createSuccess.set(
+        `Booking "${booking.title}" created for ${utcDayOf(booking.startUtc)} (UTC).`,
+      );
+    }
+  }
+
+  private submissionErrors(
+    draftForm: FieldTree<BookingDraft>,
+    error: unknown,
+  ): ValidationError.WithOptionalFieldTree[] {
+    const fields: Partial<Record<string, FieldTree<string>>> = {
+      title: draftForm.title,
+      start: draftForm.start,
+      end: draftForm.end,
+    };
+
+    const errors: ValidationError.WithOptionalFieldTree[] = [];
+    let hasOtherErrors = false;
+    for (const [name, messages] of Object.entries(problemFieldErrors(error))) {
+      const fieldTree = fields[name];
+      if (fieldTree) {
+        errors.push(...messages.map((message) => ({ kind: 'server', fieldTree, message })));
+      } else {
+        hasOtherErrors = true;
+      }
+    }
+
+    if (errors.length === 0 || hasOtherErrors) {
+      this.createError.set(errorMessage(error));
+    }
+
+    return errors;
+  }
 
   protected selectRoom(roomId: number): void {
     this.updateQuery({ roomId });

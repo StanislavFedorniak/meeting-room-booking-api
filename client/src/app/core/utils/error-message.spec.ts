@@ -1,6 +1,42 @@
 import { HttpErrorResponse } from '@angular/common/http';
 
-import { errorMessage } from './error-message';
+import { errorMessage, problemFieldErrors } from './error-message';
+
+describe('problemFieldErrors', () => {
+  it('returns validation errors per field with camelCase names', () => {
+    const error = new HttpErrorResponse({
+      status: 400,
+      error: {
+        title: 'One or more validation errors occurred.',
+        errors: { Title: ['The Title field is required.'], end: ['End must be after start.'] },
+      },
+    });
+
+    expect(problemFieldErrors(error)).toEqual({
+      title: ['The Title field is required.'],
+      end: ['End must be after start.'],
+    });
+  });
+
+  it('maps JSON path keys to field names', () => {
+    const error = new HttpErrorResponse({
+      status: 400,
+      error: { title: 'Bad Request', errors: { '$.start': ['The JSON value could not be converted.'] } },
+    });
+
+    expect(problemFieldErrors(error)).toEqual({ start: ['The JSON value could not be converted.'] });
+  });
+
+  it('returns no field errors for conflicts and an unreachable API', () => {
+    const conflict = new HttpErrorResponse({
+      status: 409,
+      error: { title: 'Conflict', detail: 'The room already has an active booking.' },
+    });
+
+    expect(problemFieldErrors(conflict)).toEqual({});
+    expect(problemFieldErrors(new HttpErrorResponse({ status: 0 }))).toEqual({});
+  });
+});
 
 describe('errorMessage', () => {
   it('combines the ProblemDetails title with validation errors', () => {
