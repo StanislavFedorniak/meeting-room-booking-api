@@ -30,6 +30,18 @@ internal sealed class BookingRepository : IBookingRepository
                 && startUtc < booking.EndUtc,
             cancellationToken);
 
+    public async Task<IReadOnlyList<Booking>> GetActiveOverlappingAsync(
+        int roomId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken) =>
+        await _dbContext.Bookings
+            .AsNoTracking()
+            .Where(booking => booking.RoomId == roomId
+                && booking.Status == BookingStatus.Active
+                && booking.StartUtc < toUtc
+                && fromUtc < booking.EndUtc)
+            .OrderBy(booking => booking.StartUtc)
+            .ThenBy(booking => booking.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task AddAsync(Booking booking, CancellationToken cancellationToken)
     {
         _dbContext.Bookings.Add(booking);

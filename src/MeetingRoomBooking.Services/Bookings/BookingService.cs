@@ -28,10 +28,7 @@ internal sealed class BookingService : IBookingService
             throw new DomainValidationException("end", "End must be after start.");
         }
 
-        if (!await _roomRepository.ExistsAsync(input.RoomId, cancellationToken))
-        {
-            throw new NotFoundException($"Room {input.RoomId} was not found.");
-        }
+        await EnsureRoomExistsAsync(input.RoomId, cancellationToken);
 
         if (await _bookingRepository.HasActiveOverlapAsync(
                 input.RoomId, input.StartUtc, input.EndUtc, cancellationToken))
@@ -49,5 +46,29 @@ internal sealed class BookingService : IBookingService
         await _bookingRepository.AddAsync(booking, cancellationToken);
 
         return booking;
+    }
+
+    public async Task<IReadOnlyList<Booking>> GetRoomScheduleAsync(
+        int roomId, DateOnly date, CancellationToken cancellationToken)
+    {
+        if (date == DateOnly.MaxValue)
+        {
+            throw new DomainValidationException("date", "The date is out of the supported range.");
+        }
+
+        await EnsureRoomExistsAsync(roomId, cancellationToken);
+
+        var dayStartUtc = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var dayEndUtc = dayStartUtc.AddDays(1);
+
+        return await _bookingRepository.GetActiveOverlappingAsync(roomId, dayStartUtc, dayEndUtc, cancellationToken);
+    }
+
+    private async Task EnsureRoomExistsAsync(int roomId, CancellationToken cancellationToken)
+    {
+        if (!await _roomRepository.ExistsAsync(roomId, cancellationToken))
+        {
+            throw new NotFoundException($"Room {roomId} was not found.");
+        }
     }
 }

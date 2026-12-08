@@ -12,6 +12,12 @@ public interface IBookingRepository
     Task<bool> HasActiveOverlapAsync(int roomId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Active bookings of the room that overlap the half-open range [fromUtc, toUtc), ordered by start.
+    /// </summary>
+    Task<IReadOnlyList<Booking>> GetActiveOverlappingAsync(
+        int roomId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Persists a new booking.
     /// </summary>
     /// <exception cref="Exceptions.ConflictException">An overlapping active booking was saved concurrently.</exception>
