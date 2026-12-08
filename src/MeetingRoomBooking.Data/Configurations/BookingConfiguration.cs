@@ -6,7 +6,6 @@ namespace MeetingRoomBooking.Data.Configurations;
 
 internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
 {
-    public const int TitleMaxLength = 200;
     private const int StatusMaxLength = 20;
 
     public void Configure(EntityTypeBuilder<Booking> builder)
@@ -14,7 +13,7 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
         builder.HasKey(booking => booking.Id);
 
         builder.Property(booking => booking.Title)
-            .HasMaxLength(TitleMaxLength)
+            .HasMaxLength(Booking.TitleMaxLength)
             .IsRequired();
 
         builder.Property(booking => booking.Status)

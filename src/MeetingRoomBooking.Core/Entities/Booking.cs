@@ -4,6 +4,8 @@ namespace MeetingRoomBooking.Core.Entities;
 
 public class Booking
 {
+    public const int TitleMaxLength = 200;
+
     public Booking(int roomId, string title, DateTime startUtc, DateTime endUtc, DateTime createdAtUtc)
     {
         RoomId = roomId;

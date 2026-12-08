@@ -5,4 +5,6 @@ namespace MeetingRoomBooking.Core.Repositories;
 public interface IRoomRepository
 {
     Task<IReadOnlyList<Room>> GetAllAsync(CancellationToken cancellationToken);
+
+    Task<bool> ExistsAsync(int id, CancellationToken cancellationToken);
 }

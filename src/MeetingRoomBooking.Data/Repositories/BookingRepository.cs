@@ -1,0 +1,48 @@
+using MeetingRoomBooking.Core.Entities;
+using MeetingRoomBooking.Core.Enums;
+using MeetingRoomBooking.Core.Exceptions;
+using MeetingRoomBooking.Core.Repositories;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace MeetingRoomBooking.Data.Repositories;
+
+internal sealed class BookingRepository : IBookingRepository
+{
+    private readonly BookingDbContext _dbContext;
+
+    public BookingRepository(BookingDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    public Task<Booking?> GetByIdAsync(int id, CancellationToken cancellationToken) =>
+        _dbContext.Bookings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(booking => booking.Id == id, cancellationToken);
+
+    public Task<bool> HasActiveOverlapAsync(
+        int roomId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken) =>
+        _dbContext.Bookings.AnyAsync(
+            booking => booking.RoomId == roomId
+                && booking.Status == BookingStatus.Active
+                && booking.StartUtc < endUtc
+                && startUtc < booking.EndUtc,
+            cancellationToken);
+
+    public async Task AddAsync(Booking booking, CancellationToken cancellationToken)
+    {
+        _dbContext.Bookings.Add(booking);
+
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ExclusionViolation })
+        {
+            _dbContext.Entry(booking).State = EntityState.Detached;
+            throw ConflictException.BookingOverlap();
+        }
+    }
+}

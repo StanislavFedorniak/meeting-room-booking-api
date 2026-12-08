@@ -1,0 +1,74 @@
+using System.Net;
+using System.Net.Http.Json;
+using MeetingRoomBooking.Api.Bookings;
+using Microsoft.AspNetCore.Mvc;
+
+namespace MeetingRoomBooking.Api.IntegrationTests;
+
+public sealed class BookingsTests : IAsyncLifetime
+{
+    private const int RoomId = 1;
+    private const string ProblemJson = "application/problem+json";
+
+    private readonly PostgresApiFactory _factory;
+
+    public BookingsTests(PostgresApiFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        await _factory.ResetBookingsAsync(TestContext.Current.CancellationToken);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task CreateBooking_OverlappingActiveBooking_Returns409_BackToBackBooking_Returns201()
+    {
+        using var client = _factory.CreateClient();
+
+        using var first = await PostBookingAsync(client, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var created = await first.Content.ReadFromJsonAsync<BookingResponse>(TestContext.Current.CancellationToken);
+        Assert.NotNull(created);
+        Assert.Equal($"/api/bookings/{created.Id}", first.Headers.Location?.AbsolutePath);
+
+        // Same instant range expressed with a +02:00 offset still overlaps 10:30-11:30Z.
+        using var overlapping = await PostBookingAsync(
+            client, "Overlap", "2026-12-10T12:30:00+02:00", "2026-12-10T13:30:00+02:00");
+        Assert.Equal(HttpStatusCode.Conflict, overlapping.StatusCode);
+        Assert.Equal(ProblemJson, overlapping.Content.Headers.ContentType?.MediaType);
+
+        using var backToBack = await PostBookingAsync(client, "Retro", "2026-12-10T11:00:00Z", "2026-12-10T12:00:00Z");
+        Assert.Equal(HttpStatusCode.Created, backToBack.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Equal times", "2026-12-10T10:00:00Z", "2026-12-10T10:00:00Z", "end")]
+    [InlineData("End before start", "2026-12-10T11:00:00Z", "2026-12-10T10:00:00Z", "end")]
+    [InlineData("", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z", "title")]
+    [InlineData("   ", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z", "title")]
+    [InlineData("No offset", "2026-12-10T10:00:00", "2026-12-10T11:00:00Z", "$.start")]
+    public async Task CreateBooking_InvalidInput_Returns400ValidationProblemDetails(
+        string title, string start, string end, string expectedErrorKey)
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await PostBookingAsync(client, title, start, end);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ProblemJson, response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(problem);
+        Assert.Contains(expectedErrorKey, problem.Errors.Keys);
+    }
+
+    private static Task<HttpResponseMessage> PostBookingAsync(HttpClient client, string title, string start, string end) =>
+        client.PostAsJsonAsync(
+            "/api/bookings",
+            new { roomId = RoomId, title, start, end },
+            TestContext.Current.CancellationToken);
+}
