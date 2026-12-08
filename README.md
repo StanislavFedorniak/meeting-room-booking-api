@@ -4,15 +4,19 @@
 
 A small ASP.NET Core Web API for booking meeting rooms. It lists rooms, shows a room's schedule for a UTC date, creates bookings without overlaps and cancels bookings while keeping their history.
 
-- [Tech stack](#tech-stack)
-- [Architecture](#architecture)
-- [Getting started](#getting-started)
-- [API reference](#api-reference)
-- [Booking rules](#booking-rules)
-- [Errors](#errors)
-- [Tests](#tests)
-- [CI](#ci)
-- [Project structure](#project-structure)
+## Quick start
+
+```bash
+# in the repository root
+docker compose up -d --build   # PostgreSQL + API; migrations and seed run on startup
+dotnet test                    # integration tests (Docker must be running)
+
+# in client/
+npm ci
+npm start                      # optional UI
+```
+
+Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200
 
 ## Tech stack
 
@@ -20,12 +24,12 @@ A small ASP.NET Core Web API for booking meeting rooms. It lists rooms, shows a 
 - PostgreSQL 18, EF Core 10 with Npgsql; migrations and seed data in code
 - OpenAPI document from `Microsoft.AspNetCore.OpenApi`, browsed with Swagger UI
 - xUnit v3, `WebApplicationFactory`, Testcontainers for PostgreSQL
-- Docker Compose, GitHub Actions
-- Client: Angular 22, Bootstrap 5.3, Vitest, angular-eslint
+- Docker Compose, GitHub Actions (build, format check, tests)
+- Optional client: Angular 22, Bootstrap 5.3
 
 ## Architecture
 
-The solution has four layers. Dependencies point inward: the business rules do not know about EF Core or HTTP.
+Four layers; dependencies point inward, so the booking rules do not know about EF Core or HTTP.
 
 | Project | Responsibility | References |
 |---|---|---|
@@ -34,80 +38,32 @@ The solution has four layers. Dependencies point inward: the business rules do n
 | `MeetingRoomBooking.Data` | `BookingDbContext`, entity configurations, migrations, seed data, repository implementations | Core, EF Core |
 | `MeetingRoomBooking.Api` | Controllers, request/response DTOs, mapping, ProblemDetails, DI composition, OpenAPI | Services; Data only for DI registration |
 
-A request goes through these steps:
-
-1. A controller binds and validates the request DTO and maps it to a service input.
-2. The service applies the booking rules and works with data through repository interfaces from Core.
-3. The repositories in Data talk to PostgreSQL.
-4. Domain exceptions (`NotFoundException`, `ConflictException`, `DomainValidationException`) are turned into ProblemDetails responses by a single `IExceptionHandler` in Api.
+Controllers validate request DTOs and map them to service inputs; services apply the booking rules through repository interfaces; repositories in Data talk to PostgreSQL. Domain exceptions become ProblemDetails responses in one `IExceptionHandler`.
 
 ## Getting started
 
-### Prerequisites
+Prerequisites: [Docker](https://docs.docker.com/get-docker/) with Compose; [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for the tests and for running the API without Docker; [Node.js 24](https://nodejs.org/) for the client.
 
-- [Docker](https://docs.docker.com/get-docker/) with Docker Compose. It is needed to run the app with Compose and to run the tests.
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (version pinned in `global.json`). It is needed only to run the API or the tests outside Docker.
-- [Node.js 24](https://nodejs.org/) with npm. It is needed only for the client.
+### Run the API
 
-### Option A: run everything in Docker
+Everything in Docker:
 
 ```bash
 docker compose up -d --build
 ```
 
-This starts two containers:
-
-- `db`: PostgreSQL 18 on `localhost:5432`, with a healthcheck.
-- `api`: the API on `http://localhost:5080`. It starts after the database is healthy.
-
-Open:
-
-- Swagger UI: http://localhost:5080/swagger
-- OpenAPI document: http://localhost:5080/openapi/v1.json
-
-### Option B: database in Docker, API with `dotnet run`
+Or the database in Docker and the API locally:
 
 ```bash
 docker compose up -d db
 dotnet run --project src/MeetingRoomBooking.Api
 ```
 
-The API listens on `http://localhost:5080` and opens Swagger UI. The connection string for this mode is in `src/MeetingRoomBooking.Api/appsettings.Development.json`.
-
-### Client
-
-The client is a single Angular screen: choose a room and a UTC date, see that day's active bookings and book the room. Start the API first (option A or B above), then:
-
-```bash
-cd client
-npm ci
-npm start
-```
-
-Open http://localhost:4200. The selected room and date are kept in the URL (`/?roomId=2&date=2026-12-10`), so a reload or a shared link opens the same schedule. Times are shown in UTC, with the browser's local time below them.
-
-To book the selected room, fill in the "New booking" form: title, start and end. **Start and end are entered in UTC**, the same as the schedule date. By default they are 09:00–10:00 on the selected day. Create a booking that spans midnight by setting the end on the next day.
-
-- The form checks the same rules as the API before sending: the title is required, cannot be blank and is at most 200 characters, and the end must be after the start. **Book room** stays disabled while the form is invalid or a request is in progress.
-- Validation errors returned by the API (400) are shown under the matching field. Other errors are shown above the form as one message: an overlap with an active booking (409), an unknown room (404) or an unreachable API.
-- A new booking that falls on the selected UTC day is added to the schedule immediately, without reloading it. If it is on another day, the confirmation names that day.
-
-The client calls the API at `http://localhost:5080` (set in `client/src/environments/environment.ts`). The API allows this origin through CORS: the allowed origins are listed under `Cors:AllowedOrigins` in `src/MeetingRoomBooking.Api/appsettings.Development.json`. No other origin is allowed.
-
-Client commands, run in `client/`:
-
-| Command | What it does |
-|---|---|
-| `npm run lint` | ESLint (angular-eslint) |
-| `npm run build` | Production build into `client/dist/` |
-| `npm test -- --watch=false` | Unit tests (Vitest) for UTC date handling, API error messages and per-field validation errors |
+The API runs on `http://localhost:5080`, with Swagger UI at `/swagger`. Stop with `docker compose down` (add `-v` to delete the database).
 
 ### Database
 
-You do not need to set up the database by hand:
-
-- On startup in the `Development` environment, the API applies EF Core migrations. Both options above run in `Development`; the Compose file sets it through `ASPNETCORE_ENVIRONMENT`.
-- The migrations create the schema, the `btree_gist` extension and the exclusion constraint described under [Booking rules](#booking-rules). They also seed three rooms:
+No manual setup. In `Development` (both options above) the API applies EF Core migrations on startup. They create the schema, the `btree_gist` extension, the overlap constraint (see [Booking rules](#booking-rules)) and seed three rooms:
 
 | Id | Name | Capacity |
 |---|---|---|
@@ -115,16 +71,19 @@ You do not need to set up the database by hand:
 | 2 | Vega | 8 |
 | 3 | Andromeda | 16 |
 
-Outside `Development`, migrations are not applied automatically and Swagger UI is disabled.
+The connection string is `ConnectionStrings:Default` in `src/MeetingRoomBooking.Api/appsettings.Development.json`.
 
-The connection string comes from configuration under `ConnectionStrings:Default`. In Docker Compose it is set with the `ConnectionStrings__Default` environment variable.
+### Client (optional)
 
-### Stop and clean up
+One Angular screen: choose a room and a UTC date, view the schedule, create a booking and see API errors. Start the API first, then:
 
 ```bash
-docker compose down      # stop the containers, keep the data
-docker compose down -v   # stop the containers and delete the database volume
+cd client
+npm ci
+npm start
 ```
+
+Open http://localhost:4200. Booking start and end are entered in UTC, the same as the schedule date.
 
 ## API reference
 
@@ -166,14 +125,7 @@ Content-Type: application/json
 }
 ```
 
-Validation:
-
-- all fields are required;
-- `roomId` must be a positive number;
-- `title` cannot be empty or whitespace, and is at most 200 characters (leading and trailing spaces are trimmed);
-- `start` and `end` need an explicit offset (`Z` or, for example, `+02:00`) and are stored in UTC.
-
-Response `201 Created` with `Location: /api/bookings/1`:
+All fields are required; `title` is trimmed, not blank, at most 200 characters. Response `201 Created` with `Location: /api/bookings/1`:
 
 ```json
 {
@@ -194,22 +146,7 @@ Response `201 Created` with `Location: /api/bookings/1`:
 GET /api/rooms/1/bookings?date=2026-12-11
 ```
 
-The response is a list of bookings in the same shape as above. It includes bookings that only partly overlap the day. For example, a booking from `2026-12-10T23:00:00Z` to `2026-12-11T01:00:00Z` is returned for both `2026-12-10` and `2026-12-11`:
-
-```json
-[
-  {
-    "id": 3,
-    "roomId": 1,
-    "title": "Release night",
-    "startUtc": "2026-12-10T23:00:00Z",
-    "endUtc": "2026-12-11T01:00:00Z",
-    "status": "Active",
-    "createdAtUtc": "2026-12-08T13:47:09.976066Z",
-    "cancelledAtUtc": null
-  }
-]
-```
+Returns a list of bookings in the same shape, including those that only partly overlap the day: a booking from `2026-12-10T23:00Z` to `2026-12-11T01:00Z` is returned for both dates.
 
 ### Cancel a booking
 
@@ -217,53 +154,26 @@ The response is a list of bookings in the same shape as above. It includes booki
 POST /api/bookings/1/cancel
 ```
 
-Response `200 OK` with the updated booking:
-
-```json
-{
-  "id": 1,
-  "roomId": 1,
-  "title": "Sprint planning",
-  "startUtc": "2026-12-10T09:00:00Z",
-  "endUtc": "2026-12-10T10:00:00Z",
-  "status": "Cancelled",
-  "createdAtUtc": "2026-12-08T13:47:09.680157Z",
-  "cancelledAtUtc": "2026-12-08T13:47:10.2152544Z"
-}
-```
-
-Cancel is a `POST` to a sub-resource rather than `DELETE`, because the booking is not deleted: it changes state and stays readable through `GET /api/bookings/{id}`.
+Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set. It is a `POST` rather than `DELETE` because the record is kept.
 
 ## Booking rules
 
-- **End after start.** `end` must be strictly after `start`; otherwise the API returns 400.
-- **No overlaps.** Bookings are half-open intervals `[start, end)`. Two bookings of the same room overlap when `a.start < b.end && b.start < a.end`. An overlapping booking returns 409.
-- **Back-to-back is allowed.** A booking may start exactly when another one ends (10:00–11:00 after 09:00–10:00).
-- **Only active bookings count.** Cancelled bookings take no part in the overlap check, so their slot can be booked again.
-- **Safe under concurrent requests.** The service checks for overlaps first, to return a clear error in the normal case. PostgreSQL then enforces the rule as the final guard with an exclusion constraint:
+- **End after start**, otherwise 400.
+- **No overlaps** between active bookings of one room, otherwise 409. Bookings are half-open intervals `[start, end)`, so **back-to-back is allowed** (10:00–11:00 after 09:00–10:00).
+- **Cancelled bookings free their slot**: they take no part in the overlap check. Cancel is soft: the row stays with `status = Cancelled`. Cancelling twice returns 409.
+- **Safe under concurrent requests.** Besides the service check, PostgreSQL enforces the rule with an exclusion constraint; a violation (SQLSTATE `23P01`) also returns 409:
 
   ```sql
   EXCLUDE USING gist ("RoomId" WITH =, tstzrange("StartUtc", "EndUtc", '[)') WITH &&)
   WHERE ("Status" = 'Active')
   ```
 
-  If two requests pass the service check at the same time, the database rejects the second one (SQLSTATE `23P01`), and the API returns the same 409.
-- **UTC days.** The schedule for `date` uses the window `[date 00:00Z, date+1 00:00Z)`. A booking is included when `start < dayEnd && end > dayStart`, so bookings that cross midnight show up on both days. A booking that ends exactly at `00:00Z` does not show up on the next day.
-- **No guessing of time zones.** A time without an offset (`2026-12-10T10:00:00`) is rejected with 400 instead of being treated as UTC or local time.
-- **Cancel is soft.** The booking gets `status = Cancelled` and `cancelledAtUtc`; the row is never deleted. Cancelling an unknown booking returns 404. Cancelling an already cancelled booking returns **409**, so the client knows the booking was not active.
+- **UTC days.** The schedule for `date` covers `[date 00:00Z, date+1 00:00Z)`; a booking is included when `start < dayEnd && end > dayStart`. A booking ending exactly at `00:00Z` is not on the next day.
+- **Explicit offsets.** Request times need `Z` or an offset (`+02:00`); a time without one is rejected with 400.
 
 ## Errors
 
-Every error uses one format: [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) with `Content-Type: application/problem+json`.
-
-| Status | When |
-|---|---|
-| 400 | Invalid input: missing or empty field, title too long, `end` ≤ `start`, time without offset, malformed or missing `date` |
-| 404 | Unknown room or booking |
-| 409 | Overlap with an active booking; cancelling an already cancelled booking |
-| 500 | Unexpected error; the response contains no internal details |
-
-Validation errors (400) list the problems per field in `errors`:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap or already cancelled, 500 unexpected error (no internal details). Validation errors list problems per field:
 
 ```json
 {
@@ -279,23 +189,11 @@ Validation errors (400) list the problems per field in `errors`:
 }
 ```
 
-If the JSON body itself cannot be read, for example because a time has no offset, the error key is the JSON path (`$.start`), and other fields are not validated in that request.
-
-Other errors carry a `detail` message:
-
-```json
-{
-  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.10",
-  "title": "Conflict",
-  "status": 409,
-  "detail": "The room already has an active booking that overlaps the requested time range.",
-  "traceId": "00-cc6a14a4cce5c9aca2b40b2d91f3b63a-059752dab0095f1e-00"
-}
-```
+Other errors carry a `detail` message, for example `"The room already has an active booking that overlaps the requested time range."`.
 
 ## Tests
 
-The project has four integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests`. Each test sends HTTP requests to the real API (`WebApplicationFactory<Program>`) backed by a real PostgreSQL database in a Testcontainers container.
+Four integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers.
 
 | Test | What it checks |
 |---|---|
@@ -304,50 +202,16 @@ The project has four integration tests in `tests/MeetingRoomBooking.Api.Integrat
 | `GetRoomSchedule_BookingSpanningMidnight_AppearsOnBothDaysOrderedByStart` | The schedule uses UTC days. A booking across midnight appears on both days, a booking that ends at `00:00Z` does not appear on the next day, results are ordered by start, and bookings of other rooms are excluded. |
 | `CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot` | Cancelling a booking removes it from the schedule, and the record stays with `Cancelled` status. A second cancel returns 409, and the same slot can be booked again. |
 
-The validation test is one `[Theory]` with five input cases, so the test runner reports 8 test cases for the 4 tests.
-
 ### Run the tests
-
-Docker must be running. No database setup is needed.
 
 ```bash
 dotnet test
 ```
 
-- One PostgreSQL container is started for the whole test run.
-- The API applies the migrations once, on startup.
-- The `Bookings` table is cleared before each test, so the tests do not depend on each other.
+Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and the `Bookings` table is cleared before each test so the tests are independent.
 
-## CI
+The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push to `main` and on every pull request, on `ubuntu-latest`:
+## AI usage
 
-1. `dotnet restore`
-2. `dotnet build --configuration Release` (warnings are treated as errors)
-3. `dotnet format --verify-no-changes`
-4. `dotnet test`, including the integration tests with Testcontainers
-
-A separate `client` job runs in `client/`: `npm ci`, `npm run lint`, `npm run build`, `npm test`.
-
-## Project structure
-
-```text
-.
-├── src/
-│   ├── MeetingRoomBooking.Core/          # entities, enums, domain exceptions, repository interfaces
-│   ├── MeetingRoomBooking.Services/      # booking rules and application services
-│   ├── MeetingRoomBooking.Data/          # DbContext, configurations, migrations, repositories
-│   └── MeetingRoomBooking.Api/           # controllers, DTOs, error handling, Program.cs
-├── tests/
-│   └── MeetingRoomBooking.Api.IntegrationTests/
-├── client/                               # Angular client
-│   └── src/app/
-│       ├── core/                         # models, API services, tokens, utils
-│       └── features/schedule/            # schedule screen and its components
-├── .github/workflows/ci.yml
-├── Dockerfile                            # multi-stage build of the API image
-├── docker-compose.yml                    # db + api
-├── Directory.Build.props                 # shared build settings (nullable, warnings as errors)
-├── Directory.Packages.props              # central package versions
-└── global.json                           # pinned .NET SDK
-```
+The project was implemented with Claude Code. Every prompt used is listed in chronological order in [PROMPTS.md](PROMPTS.md).
