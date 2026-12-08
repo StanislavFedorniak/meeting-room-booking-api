@@ -21,6 +21,7 @@ A small ASP.NET Core Web API for booking meeting rooms. It lists rooms, shows a 
 - OpenAPI document from `Microsoft.AspNetCore.OpenApi`, browsed with Swagger UI
 - xUnit v3, `WebApplicationFactory`, Testcontainers for PostgreSQL
 - Docker Compose, GitHub Actions
+- Client: Angular 22, Bootstrap 5.3, Vitest, angular-eslint
 
 ## Architecture
 
@@ -46,6 +47,7 @@ A request goes through these steps:
 
 - [Docker](https://docs.docker.com/get-docker/) with Docker Compose. It is needed to run the app with Compose and to run the tests.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (version pinned in `global.json`). It is needed only to run the API or the tests outside Docker.
+- [Node.js 24](https://nodejs.org/) with npm. It is needed only for the client.
 
 ### Option A: run everything in Docker
 
@@ -71,6 +73,28 @@ dotnet run --project src/MeetingRoomBooking.Api
 ```
 
 The API listens on `http://localhost:5080` and opens Swagger UI. The connection string for this mode is in `src/MeetingRoomBooking.Api/appsettings.Development.json`.
+
+### Client
+
+The client is a single Angular screen: choose a room and a UTC date and see that day's active bookings. Start the API first (option A or B above), then:
+
+```bash
+cd client
+npm ci
+npm start
+```
+
+Open http://localhost:4200. The selected room and date are kept in the URL (`/?roomId=2&date=2026-12-10`), so a reload or a shared link opens the same schedule. Times are shown in UTC, with the browser's local time below them.
+
+The client calls the API at `http://localhost:5080` (set in `client/src/environments/environment.ts`). The API allows this origin through CORS: the allowed origins are listed under `Cors:AllowedOrigins` in `src/MeetingRoomBooking.Api/appsettings.Development.json`. No other origin is allowed.
+
+Client commands, run in `client/`:
+
+| Command | What it does |
+|---|---|
+| `npm run lint` | ESLint (angular-eslint) |
+| `npm run build` | Production build into `client/dist/` |
+| `npm test -- --watch=false` | Unit tests (Vitest) for UTC date handling and API error messages |
 
 ### Database
 
@@ -297,6 +321,8 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 3. `dotnet format --verify-no-changes`
 4. `dotnet test`, including the integration tests with Testcontainers
 
+A separate `client` job runs in `client/`: `npm ci`, `npm run lint`, `npm run build`, `npm test`.
+
 ## Project structure
 
 ```text
@@ -308,6 +334,10 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 │   └── MeetingRoomBooking.Api/           # controllers, DTOs, error handling, Program.cs
 ├── tests/
 │   └── MeetingRoomBooking.Api.IntegrationTests/
+├── client/                               # Angular client
+│   └── src/app/
+│       ├── core/                         # models, API services, tokens, utils
+│       └── features/schedule/            # schedule screen and its components
 ├── .github/workflows/ci.yml
 ├── Dockerfile                            # multi-stage build of the API image
 ├── docker-compose.yml                    # db + api
