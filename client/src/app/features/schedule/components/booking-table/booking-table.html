@@ -1,0 +1,31 @@
+<table class="table align-middle">
+  <caption>
+    Times in UTC; local time ({{ localTimeZone }}) below.
+  </caption>
+  <thead>
+    <tr>
+      <th scope="col">Start (UTC)</th>
+      <th scope="col">End (UTC)</th>
+      <th scope="col">Title</th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (booking of bookings(); track booking.id) {
+      <tr>
+        <td>
+          {{ booking.startUtc | date: utcFormat(booking.startUtc) : 'UTC' }}
+          <div class="small text-body-secondary">
+            {{ booking.startUtc | date: 'MMM d, HH:mm' }} local
+          </div>
+        </td>
+        <td>
+          {{ booking.endUtc | date: utcFormat(booking.endUtc) : 'UTC' }}
+          <div class="small text-body-secondary">
+            {{ booking.endUtc | date: 'MMM d, HH:mm' }} local
+          </div>
+        </td>
+        <td>{{ booking.title }}</td>
+      </tr>
+    }
+  </tbody>
+</table>

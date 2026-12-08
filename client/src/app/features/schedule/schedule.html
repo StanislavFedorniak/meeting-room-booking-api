@@ -1,0 +1,29 @@
+<app-schedule-filters
+  class="d-block mb-4"
+  [rooms]="roomList()"
+  [roomId]="selectedRoomId()"
+  [date]="selectedDate()"
+  (roomChange)="selectRoom($event)"
+  (dateChange)="selectDate($event)"
+/>
+
+<div aria-live="polite">
+  @if (roomsError(); as message) {
+    <div class="alert alert-danger" role="alert">Could not load rooms. {{ message }}</div>
+  }
+
+  @if (bookings.isLoading()) {
+    <div class="d-flex align-items-center gap-2 text-body-secondary" role="status">
+      <div class="spinner-border spinner-border-sm" aria-hidden="true"></div>
+      Loading schedule…
+    </div>
+  } @else if (bookingsError(); as message) {
+    <div class="alert alert-danger" role="alert">Could not load the schedule. {{ message }}</div>
+  } @else if (bookings.hasValue()) {
+    @if (bookings.value().length === 0) {
+      <p class="text-body-secondary">No bookings for this day.</p>
+    } @else {
+      <app-booking-table [bookings]="bookings.value()" [date]="selectedDate()" />
+    }
+  }
+</div>

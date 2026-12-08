@@ -1,0 +1,29 @@
+<div class="row g-3">
+  <div class="col-sm-6">
+    <label for="room" class="form-label">Room</label>
+    <select
+      id="room"
+      class="form-select"
+      #roomSelect
+      [disabled]="rooms().length === 0"
+      (change)="selectRoom(roomSelect.value)"
+    >
+      @for (room of rooms(); track room.id) {
+        <option [value]="room.id" [selected]="room.id === roomId()">
+          {{ room.name }} ({{ room.capacity }} seats)
+        </option>
+      }
+    </select>
+  </div>
+  <div class="col-sm-6">
+    <label for="date" class="form-label">Date (UTC)</label>
+    <input
+      id="date"
+      type="date"
+      class="form-control"
+      #dateInput
+      [value]="date()"
+      (change)="selectDate(dateInput.value)"
+    />
+  </div>
+</div>
