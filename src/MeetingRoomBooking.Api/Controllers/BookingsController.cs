@@ -43,4 +43,15 @@ public sealed class BookingsController : ControllerBase
 
         return CreatedAtAction(nameof(GetById), new { id = booking.Id }, BookingResponse.FromEntity(booking));
     }
+
+    [HttpPost("{id:int}/cancel")]
+    [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<ActionResult<BookingResponse>> Cancel(int id, CancellationToken cancellationToken)
+    {
+        var booking = await _bookingService.CancelAsync(id, cancellationToken);
+
+        return Ok(BookingResponse.FromEntity(booking));
+    }
 }

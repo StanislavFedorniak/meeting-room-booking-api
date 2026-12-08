@@ -18,4 +18,11 @@ public interface IBookingService
     /// <exception cref="Core.Exceptions.DomainValidationException">The day after the date is out of range.</exception>
     /// <exception cref="Core.Exceptions.NotFoundException">The room does not exist.</exception>
     Task<IReadOnlyList<Booking>> GetRoomScheduleAsync(int roomId, DateOnly date, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the booking as cancelled and frees its time slot; the record is kept.
+    /// </summary>
+    /// <exception cref="Core.Exceptions.NotFoundException">The booking does not exist.</exception>
+    /// <exception cref="Core.Exceptions.ConflictException">The booking is already cancelled.</exception>
+    Task<Booking> CancelAsync(int id, CancellationToken cancellationToken);
 }

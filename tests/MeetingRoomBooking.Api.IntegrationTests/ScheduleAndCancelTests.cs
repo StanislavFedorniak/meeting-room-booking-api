@@ -43,6 +43,34 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
         Assert.Equal([overnight.Id, morningDay2.Id], day2.Select(booking => booking.Id));
     }
 
+    [Fact]
+    public async Task CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot()
+    {
+        using var client = _factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        var booking = await CreateBookingAsync(client, RoomId, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
+
+        using var cancel = await client.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct);
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+        var cancelled = await cancel.Content.ReadFromJsonAsync<BookingResponse>(ct);
+        Assert.NotNull(cancelled);
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.NotNull(cancelled.CancelledAtUtc);
+
+        Assert.Empty(await GetScheduleAsync(client, RoomId, "2026-12-10"));
+
+        var stored = await client.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
+        Assert.NotNull(stored);
+        Assert.Equal("Cancelled", stored.Status);
+
+        using var cancelAgain = await client.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct);
+        Assert.Equal(HttpStatusCode.Conflict, cancelAgain.StatusCode);
+        Assert.Equal("application/problem+json", cancelAgain.Content.Headers.ContentType?.MediaType);
+
+        var rebooked = await CreateBookingAsync(client, RoomId, "Planning again", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
+        Assert.Equal([rebooked.Id], (await GetScheduleAsync(client, RoomId, "2026-12-10")).Select(b => b.Id));
+    }
+
     private static async Task<BookingResponse> CreateBookingAsync(
         HttpClient client, int roomId, string title, string start, string end)
     {

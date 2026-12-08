@@ -57,4 +57,11 @@ internal sealed class BookingRepository : IBookingRepository
             throw ConflictException.BookingOverlap();
         }
     }
+
+    public async Task UpdateAsync(Booking booking, CancellationToken cancellationToken)
+    {
+        _dbContext.Bookings.Update(booking);
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
 }

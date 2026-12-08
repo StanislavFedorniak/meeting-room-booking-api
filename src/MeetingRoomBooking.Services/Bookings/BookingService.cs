@@ -64,6 +64,17 @@ internal sealed class BookingService : IBookingService
         return await _bookingRepository.GetActiveOverlappingAsync(roomId, dayStartUtc, dayEndUtc, cancellationToken);
     }
 
+    public async Task<Booking> CancelAsync(int id, CancellationToken cancellationToken)
+    {
+        var booking = await GetByIdAsync(id, cancellationToken);
+
+        booking.Cancel(_timeProvider.GetUtcNow().UtcDateTime);
+
+        await _bookingRepository.UpdateAsync(booking, cancellationToken);
+
+        return booking;
+    }
+
     private async Task EnsureRoomExistsAsync(int roomId, CancellationToken cancellationToken)
     {
         if (!await _roomRepository.ExistsAsync(roomId, cancellationToken))

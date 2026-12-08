@@ -5,7 +5,14 @@ namespace MeetingRoomBooking.Api.Bookings;
 public sealed record BookingResponse
 {
     public BookingResponse(
-        int id, int roomId, string title, DateTime startUtc, DateTime endUtc, string status, DateTime createdAtUtc)
+        int id,
+        int roomId,
+        string title,
+        DateTime startUtc,
+        DateTime endUtc,
+        string status,
+        DateTime createdAtUtc,
+        DateTime? cancelledAtUtc)
     {
         Id = id;
         RoomId = roomId;
@@ -14,6 +21,7 @@ public sealed record BookingResponse
         EndUtc = endUtc;
         Status = status;
         CreatedAtUtc = createdAtUtc;
+        CancelledAtUtc = cancelledAtUtc;
     }
 
     public int Id { get; }
@@ -30,6 +38,8 @@ public sealed record BookingResponse
 
     public DateTime CreatedAtUtc { get; }
 
+    public DateTime? CancelledAtUtc { get; }
+
     public static BookingResponse FromEntity(Booking booking) => new(
         booking.Id,
         booking.RoomId,
@@ -37,5 +47,6 @@ public sealed record BookingResponse
         booking.StartUtc,
         booking.EndUtc,
         booking.Status.ToString(),
-        booking.CreatedAtUtc);
+        booking.CreatedAtUtc,
+        booking.CancelledAtUtc);
 }

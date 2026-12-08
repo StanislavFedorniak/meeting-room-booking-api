@@ -22,4 +22,9 @@ public interface IBookingRepository
     /// </summary>
     /// <exception cref="Exceptions.ConflictException">An overlapping active booking was saved concurrently.</exception>
     Task AddAsync(Booking booking, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Persists changes of an existing booking.
+    /// </summary>
+    Task UpdateAsync(Booking booking, CancellationToken cancellationToken);
 }
