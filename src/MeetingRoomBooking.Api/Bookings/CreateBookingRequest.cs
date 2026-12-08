@@ -18,17 +18,17 @@ public sealed record CreateBookingRequest
 
     [Required]
     [Range(1, int.MaxValue)]
-    public int? RoomId { get; }
+    public int? RoomId { get; init; }
 
     [Required]
     [MaxLength(Booking.TitleMaxLength)]
-    public string? Title { get; }
+    public string? Title { get; init; }
 
     /// <summary>ISO 8601 date-time with an explicit offset or <c>Z</c>.</summary>
     [Required]
-    public DateTimeOffset? Start { get; }
+    public DateTimeOffset? Start { get; init; }
 
     /// <summary>ISO 8601 date-time with an explicit offset or <c>Z</c>; must be after <see cref="Start"/>.</summary>
     [Required]
-    public DateTimeOffset? End { get; }
+    public DateTimeOffset? End { get; init; }
 }
