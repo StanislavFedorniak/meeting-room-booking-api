@@ -1,4 +1,5 @@
 using MeetingRoomBooking.Core.Enums;
+using MeetingRoomBooking.Core.Exceptions;
 
 namespace MeetingRoomBooking.Core.Entities;
 
@@ -31,4 +32,16 @@ public class Booking
     public DateTime CreatedAtUtc { get; private set; }
 
     public DateTime? CancelledAtUtc { get; private set; }
+
+    /// <exception cref="ConflictException">The booking is already cancelled.</exception>
+    public void Cancel(DateTime cancelledAtUtc)
+    {
+        if (Status == BookingStatus.Cancelled)
+        {
+            throw ConflictException.BookingAlreadyCancelled();
+        }
+
+        Status = BookingStatus.Cancelled;
+        CancelledAtUtc = cancelledAtUtc;
+    }
 }

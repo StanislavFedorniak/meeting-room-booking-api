@@ -1,4 +1,7 @@
+using System.ComponentModel.DataAnnotations;
+using MeetingRoomBooking.Api.Bookings;
 using MeetingRoomBooking.Api.Rooms;
+using MeetingRoomBooking.Services.Bookings;
 using MeetingRoomBooking.Services.Rooms;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,10 +12,12 @@ namespace MeetingRoomBooking.Api.Controllers;
 public sealed class RoomsController : ControllerBase
 {
     private readonly IRoomService _roomService;
+    private readonly IBookingService _bookingService;
 
-    public RoomsController(IRoomService roomService)
+    public RoomsController(IRoomService roomService, IBookingService bookingService)
     {
         _roomService = roomService;
+        _bookingService = bookingService;
     }
 
     [HttpGet]
@@ -22,5 +27,20 @@ public sealed class RoomsController : ControllerBase
         var rooms = await _roomService.GetAllAsync(cancellationToken);
 
         return Ok(rooms.Select(RoomResponse.FromEntity).ToList());
+    }
+
+    /// <param name="roomId">The room.</param>
+    /// <param name="date">UTC day in <c>YYYY-MM-DD</c> format.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    [HttpGet("{roomId:int}/bookings")]
+    [ProducesResponseType<IReadOnlyList<BookingResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    public async Task<ActionResult<IReadOnlyList<BookingResponse>>> GetBookings(
+        int roomId, [FromQuery, Required] DateOnly? date, CancellationToken cancellationToken)
+    {
+        var bookings = await _bookingService.GetRoomScheduleAsync(roomId, date!.Value, cancellationToken);
+
+        return Ok(bookings.Select(BookingResponse.FromEntity).ToList());
     }
 }
