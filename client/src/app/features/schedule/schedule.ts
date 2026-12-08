@@ -2,8 +2,8 @@ import { Component, computed, inject, input } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 
-import { BookingsApi } from '../../core/services/bookings-api';
-import { RoomsApi } from '../../core/services/rooms-api';
+import { BookingsService } from '../../core/services/bookings-service';
+import { RoomsService } from '../../core/services/rooms-service';
 import { errorMessage } from '../../core/utils/error-message';
 import { isIsoDate, todayUtc } from '../../core/utils/utc-date';
 import { BookingTable } from './components/booking-table/booking-table';
@@ -16,13 +16,13 @@ import { ScheduleFilters } from './components/schedule-filters/schedule-filters'
 })
 export class Schedule {
   private readonly router = inject(Router);
-  private readonly roomsApi = inject(RoomsApi);
-  private readonly bookingsApi = inject(BookingsApi);
+  private readonly roomsService = inject(RoomsService);
+  private readonly bookingsService = inject(BookingsService);
 
   readonly roomId = input<string>();
   readonly date = input<string>();
 
-  protected readonly rooms = rxResource({ stream: () => this.roomsApi.getRooms() });
+  protected readonly rooms = rxResource({ stream: () => this.roomsService.getRooms() });
   protected readonly roomList = computed(() => (this.rooms.hasValue() ? this.rooms.value() : []));
 
   protected readonly selectedRoomId = computed(() => {
@@ -41,7 +41,7 @@ export class Schedule {
       const roomId = this.selectedRoomId();
       return roomId === undefined ? undefined : { roomId, date: this.selectedDate() };
     },
-    stream: ({ params }) => this.bookingsApi.getRoomSchedule(params.roomId, params.date),
+    stream: ({ params }) => this.bookingsService.getRoomSchedule(params.roomId, params.date),
   });
 
   protected readonly roomsError = computed(() => {

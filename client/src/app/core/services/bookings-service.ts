@@ -6,7 +6,7 @@ import { Booking } from '../models/booking';
 import { API_BASE_URL } from '../tokens/api-base-url';
 
 @Service()
-export class BookingsApi {
+export class BookingsService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = inject(API_BASE_URL);
 
