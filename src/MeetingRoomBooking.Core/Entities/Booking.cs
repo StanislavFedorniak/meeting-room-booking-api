@@ -33,12 +33,17 @@ public class Booking
 
     public DateTime? CancelledAtUtc { get; private set; }
 
-    /// <exception cref="ConflictException">The booking is already cancelled.</exception>
+    /// <exception cref="ConflictException">The booking is already cancelled or has already started.</exception>
     public void Cancel(DateTime cancelledAtUtc)
     {
         if (Status == BookingStatus.Cancelled)
         {
             throw ConflictException.BookingAlreadyCancelled();
+        }
+
+        if (StartUtc <= cancelledAtUtc)
+        {
+            throw ConflictException.BookingAlreadyStarted();
         }
 
         Status = BookingStatus.Cancelled;

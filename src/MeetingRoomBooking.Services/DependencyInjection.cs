@@ -1,13 +1,22 @@
 using MeetingRoomBooking.Services.Bookings;
 using MeetingRoomBooking.Services.Rooms;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MeetingRoomBooking.Services;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddServices(this IServiceCollection services)
+    public static IServiceCollection AddServices(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddOptions<BookingOptions>()
+            .Bind(configuration.GetSection(BookingOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate(
+                options => options.MinDuration < options.MaxDuration,
+                $"{BookingOptions.SectionName}:MinDuration must be less than MaxDuration.")
+            .ValidateOnStart();
+
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IRoomService, RoomService>();
         services.AddScoped<IBookingService, BookingService>();
