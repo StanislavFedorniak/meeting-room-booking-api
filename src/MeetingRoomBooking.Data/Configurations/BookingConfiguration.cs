@@ -27,6 +27,11 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
             .HasForeignKey(booking => booking.RoomId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<User>()
+            .WithMany()
+            .HasForeignKey(booking => booking.OwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasIndex(booking => new { booking.RoomId, booking.StartUtc });
     }
 }

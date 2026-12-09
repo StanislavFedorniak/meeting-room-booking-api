@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MeetingRoomBooking.Api.Bookings;
 using MeetingRoomBooking.Api.Rooms;
+using MeetingRoomBooking.Api.Security;
 using MeetingRoomBooking.Services.Bookings;
 using MeetingRoomBooking.Services.Rooms;
 using Microsoft.AspNetCore.Mvc;
@@ -42,6 +43,8 @@ public sealed class RoomsController : ControllerBase
     {
         var bookings = await _bookingService.GetRoomScheduleAsync(roomId, date!.Value, cancellationToken);
 
-        return Ok(bookings.Select(BookingResponse.FromEntity).ToList());
+        var currentUserId = User.GetUserId();
+
+        return Ok(bookings.Select(booking => BookingResponse.FromEntity(booking, currentUserId)).ToList());
     }
 }

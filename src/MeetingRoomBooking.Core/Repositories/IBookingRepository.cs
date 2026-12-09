@@ -23,6 +23,12 @@ public interface IBookingRepository
         int roomId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken);
 
     /// <summary>
+    /// All bookings of the owner in any status: those not yet ended at <paramref name="nowUtc"/> first, earliest start
+    /// first, then past ones, latest start first.
+    /// </summary>
+    Task<IReadOnlyList<Booking>> GetByOwnerAsync(int ownerId, DateTime nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Persists a new booking.
     /// </summary>
     /// <exception cref="Exceptions.ConflictException">An overlapping active booking was saved concurrently.</exception>
