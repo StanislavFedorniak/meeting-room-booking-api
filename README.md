@@ -169,6 +169,8 @@ Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set
   WHERE ("Status" = 'Active')
   ```
 
+  Status changes (cancel) use optimistic concurrency with PostgreSQL's `xmin` as the row version: when two requests change the same booking at once, the first one wins and the other gets 409 instead of silently overwriting it.
+
 - **UTC days.** The schedule for `date` covers `[date 00:00Z, date+1 00:00Z)`; a booking is included when `start < dayEnd && end > dayStart`. A booking ending exactly at `00:00Z` is not on the next day.
 - **Explicit offsets.** Request times need `Z` or an offset (`+02:00`); a time without one is rejected with 400.
 
@@ -182,7 +184,7 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap, already cancelled or already started, 500 unexpected error (no internal details). Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap, already cancelled, already started or changed by a concurrent request, 500 unexpected error (no internal details). Validation errors list problems per field:
 
 ```json
 {
@@ -212,6 +214,7 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot` | Cancelling a booking removes it from the schedule, and the record stays with `Cancelled` status. A second cancel returns 409, and the same slot can be booked again. |
 | `CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails` | Start in the past, a 10-minute and a 9-hour booking, and a start beyond the 90-day horizon return 400 with the right error key. |
 | `CancelBooking_AfterStart_Returns409AndKeepsBooking` | After the clock moves past the start, cancel returns 409 and the booking stays active. |
+| `CancelBooking_ConcurrentRequests_ExactlyOneSucceeds` | Ten parallel cancels of one booking: exactly one returns 200, the rest return 409 ProblemDetails, and the booking ends up `Cancelled`. |
 
 ### Run the tests
 
