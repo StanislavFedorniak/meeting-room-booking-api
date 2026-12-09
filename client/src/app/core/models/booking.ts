@@ -1,4 +1,9 @@
-export type BookingStatus = 'Active' | 'Cancelled';
+export type BookingStatus =
+  | 'PendingPayment'
+  | 'Confirmed'
+  | 'Cancelled'
+  | 'PaymentFailed'
+  | 'Expired';
 
 export interface Booking {
   id: number;
@@ -9,6 +14,8 @@ export interface Booking {
   status: BookingStatus;
   createdAtUtc: string;
   cancelledAtUtc: string | null;
+  paymentDueAtUtc: string | null;
+  isMine: boolean;
 }
 
 export interface CreateBooking {

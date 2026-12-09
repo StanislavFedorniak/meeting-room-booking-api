@@ -21,6 +21,19 @@
 }
 
 <div aria-live="polite">
+  @if (cancelResult(); as result) {
+    <div
+      #cancelStatus
+      tabindex="-1"
+      class="alert"
+      [class.alert-danger]="result.isError"
+      [class.alert-success]="!result.isError"
+      [attr.role]="result.isError ? 'alert' : null"
+    >
+      {{ result.message }}
+    </div>
+  }
+
   @if (roomsError(); as message) {
     <div class="alert alert-danger" role="alert">Could not load rooms. {{ message }}</div>
   }
@@ -36,7 +49,12 @@
     @if (bookings.value().length === 0) {
       <p class="text-body-secondary">No bookings for this day.</p>
     } @else {
-      <app-booking-table [bookings]="bookings.value()" [date]="selectedDate()" />
+      <app-booking-table
+        [bookings]="bookings.value()"
+        [date]="selectedDate()"
+        [cancellingId]="cancellingId()"
+        (cancelBooking)="cancelBooking($event)"
+      />
     }
   }
 </div>
