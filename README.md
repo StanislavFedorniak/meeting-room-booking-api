@@ -159,8 +159,9 @@ Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set
 ## Booking rules
 
 - **End after start**, otherwise 400.
+- **Time limits**, otherwise 400: `start` is not in the past (error key `start`), at most 90 days ahead (`start`); the duration is from 15 minutes to 8 hours (`end`).
 - **No overlaps** between active bookings of one room, otherwise 409. Bookings are half-open intervals `[start, end)`, so **back-to-back is allowed** (10:00–11:00 after 09:00–10:00).
-- **Cancelled bookings free their slot**: they take no part in the overlap check. Cancel is soft: the row stays with `status = Cancelled`. Cancelling twice returns 409.
+- **Cancelled bookings free their slot**: they take no part in the overlap check. Cancel is soft: the row stays with `status = Cancelled`. Cancelling twice returns 409. A booking that has already started cannot be cancelled (409), so history is not rewritten.
 - **Safe under concurrent requests.** Besides the service check, PostgreSQL enforces the rule with an exclusion constraint; a violation (SQLSTATE `23P01`) also returns 409:
 
   ```sql
@@ -171,9 +172,17 @@ Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set
 - **UTC days.** The schedule for `date` covers `[date 00:00Z, date+1 00:00Z)`; a booking is included when `start < dayEnd && end > dayStart`. A booking ending exactly at `00:00Z` is not on the next day.
 - **Explicit offsets.** Request times need `Z` or an offset (`+02:00`); a time without one is rejected with 400.
 
+The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/appsettings.json` and can be overridden with environment variables (`Bookings__MaxDuration=04:00:00`). The values are validated on startup: the app does not start if `MinDuration` is not less than `MaxDuration`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Bookings:MinDuration` | `00:15:00` | Shortest allowed booking |
+| `Bookings:MaxDuration` | `08:00:00` | Longest allowed booking |
+| `Bookings:BookingHorizon` | `90.00:00:00` | How far ahead `start` may be |
+
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap or already cancelled, 500 unexpected error (no internal details). Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap, already cancelled or already started, 500 unexpected error (no internal details). Validation errors list problems per field:
 
 ```json
 {
@@ -193,7 +202,7 @@ Other errors carry a `detail` message, for example `"The room already has an act
 
 ## Tests
 
-Four integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers.
+Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is.
 
 | Test | What it checks |
 |---|---|
@@ -201,6 +210,8 @@ Four integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call t
 | `CreateBooking_InvalidInput_Returns400ValidationProblemDetails` | Invalid input returns 400 ValidationProblemDetails with the right error key: `end` equal to `start`, `end` before `start`, empty title, whitespace title, time without offset. |
 | `GetRoomSchedule_BookingSpanningMidnight_AppearsOnBothDaysOrderedByStart` | The schedule uses UTC days. A booking across midnight appears on both days, a booking that ends at `00:00Z` does not appear on the next day, results are ordered by start, and bookings of other rooms are excluded. |
 | `CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot` | Cancelling a booking removes it from the schedule, and the record stays with `Cancelled` status. A second cancel returns 409, and the same slot can be booked again. |
+| `CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails` | Start in the past, a 10-minute and a 9-hour booking, and a start beyond the 90-day horizon return 400 with the right error key. |
+| `CancelBooking_AfterStart_Returns409AndKeepsBooking` | After the clock moves past the start, cancel returns 409 and the booking stays active. |
 
 ### Run the tests
 
@@ -208,7 +219,7 @@ Four integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call t
 dotnet test
 ```
 
-Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and the `Bookings` table is cleared before each test so the tests are independent.
+Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and the `Bookings` table is cleared and the clock is reset before each test so the tests are independent.
 
 The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
 
