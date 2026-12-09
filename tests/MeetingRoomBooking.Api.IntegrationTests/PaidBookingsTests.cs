@@ -51,6 +51,7 @@ public sealed class PaidBookingsTests : IAsyncLifetime
 
         Assert.Equal("Confirmed", booking.Status);
         Assert.Null(booking.PaymentDueAtUtc);
+        Assert.Null(booking.Charge);
     }
 
     [Fact]
@@ -136,10 +137,15 @@ public sealed class PaidBookingsTests : IAsyncLifetime
 
     private static Task<HttpResponseMessage> PostBookingAsync(
         HttpClient client, int roomId, string start = Start, string end = End) =>
-        client.PostAsJsonAsync(
-            "/api/bookings",
-            new { roomId, title = "Workshop", start, end },
-            TestContext.Current.CancellationToken);
+        roomId == PaidRoomId
+            ? client.PostAsJsonAsync(
+                "/api/bookings",
+                new { roomId, title = "Workshop", start, end, amount = 25m, currency = "EUR" },
+                TestContext.Current.CancellationToken)
+            : client.PostAsJsonAsync(
+                "/api/bookings",
+                new { roomId, title = "Workshop", start, end },
+                TestContext.Current.CancellationToken);
 
     private static async Task<BookingResponse> CreateBookingAsync(
         HttpClient client, int roomId, string start = Start, string end = End)

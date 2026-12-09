@@ -30,6 +30,7 @@ internal sealed class DomainExceptionHandler : IExceptionHandler
             ForbiddenException => new ProblemDetails { Status = StatusCodes.Status403Forbidden, Detail = exception.Message },
             NotFoundException => new ProblemDetails { Status = StatusCodes.Status404NotFound, Detail = exception.Message },
             ConflictException => new ProblemDetails { Status = StatusCodes.Status409Conflict, Detail = exception.Message },
+            ExternalServiceException => new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Detail = exception.Message },
             _ => null,
         };
 

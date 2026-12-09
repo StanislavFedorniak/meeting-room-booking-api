@@ -32,7 +32,7 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .AllowAnyMethod()));
 builder.Services.AddServices(builder.Configuration);
 builder.Services.AddData(builder.Configuration);
-builder.Services.AddIntegrations();
+builder.Services.AddIntegrations(builder.Configuration);
 builder.Services.AddHostedService<BookingExpiryWorker>();
 
 var app = builder.Build();

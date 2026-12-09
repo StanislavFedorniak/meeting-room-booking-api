@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MeetingRoomBooking.Api.Auth;
+using MeetingRoomBooking.Core.Ports;
 using MeetingRoomBooking.Data;
 using MeetingRoomBooking.Data.Seeding;
 using MeetingRoomBooking.Services.Bookings;
@@ -33,6 +34,8 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
 
     public TestTimeProvider Time { get; } = new(DefaultUtcNow);
 
+    public FakeExchangeRateProvider ExchangeRates { get; } = new();
+
     /// <summary>
     /// Runs the expiry sweep once, as the background worker would; the worker itself never ticks during a test run.
     /// </summary>
@@ -56,12 +59,13 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     }
 
     /// <summary>
-    /// Deletes all bookings and registered users and resets the clock, so each test starts from the seeded rooms
-    /// and users at <see cref="DefaultUtcNow"/>.
+    /// Deletes all bookings and registered users and resets the clock and exchange rates, so each test starts
+    /// from the seeded rooms and users at <see cref="DefaultUtcNow"/>.
     /// </summary>
     public async Task ResetAsync(CancellationToken cancellationToken)
     {
         Time.UtcNow = DefaultUtcNow;
+        ExchangeRates.Reset();
 
         await using var scope = Services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
@@ -97,6 +101,10 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     {
         builder.UseSetting("ConnectionStrings:Default", _database.GetConnectionString());
         builder.UseSetting("Bookings:ExpirySweepInterval", "1.00:00:00");
-        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Time));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(Time);
+            services.AddSingleton<IExchangeRateProvider>(ExchangeRates);
+        });
     }
 }
