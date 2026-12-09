@@ -24,11 +24,17 @@ internal sealed class BookingService : IBookingService
         _options = options.Value;
     }
 
-    public async Task<Booking> GetByIdAsync(int id, CancellationToken cancellationToken) =>
-        await _bookingRepository.GetByIdAsync(id, cancellationToken)
-            ?? throw new NotFoundException($"Booking {id} was not found.");
+    public async Task<Booking> GetByIdAsync(int id, Actor actor, CancellationToken cancellationToken)
+    {
+        var booking = await _bookingRepository.GetByIdAsync(id, cancellationToken);
 
-    public async Task<Booking> CreateAsync(CreateBookingInput input, CancellationToken cancellationToken)
+        return booking is not null && actor.CanManage(booking) ? booking : throw BookingNotFound(id);
+    }
+
+    public Task<IReadOnlyList<Booking>> GetMineAsync(Actor actor, CancellationToken cancellationToken) =>
+        _bookingRepository.GetByOwnerAsync(actor.UserId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+
+    public async Task<Booking> CreateAsync(CreateBookingInput input, Actor actor, CancellationToken cancellationToken)
     {
         if (input.EndUtc <= input.StartUtc)
         {
@@ -48,6 +54,7 @@ internal sealed class BookingService : IBookingService
 
         var booking = new Booking(
             input.RoomId,
+            actor.UserId,
             input.Title.Trim(),
             input.StartUtc,
             input.EndUtc,
@@ -74,10 +81,15 @@ internal sealed class BookingService : IBookingService
         return await _bookingRepository.GetActiveOverlappingAsync(roomId, dayStartUtc, dayEndUtc, cancellationToken);
     }
 
-    public async Task<Booking> CancelAsync(int id, CancellationToken cancellationToken)
+    public async Task<Booking> CancelAsync(int id, Actor actor, CancellationToken cancellationToken)
     {
         var booking = await _bookingRepository.GetForUpdateAsync(id, cancellationToken)
-            ?? throw new NotFoundException($"Booking {id} was not found.");
+            ?? throw BookingNotFound(id);
+
+        if (!actor.CanManage(booking))
+        {
+            throw ForbiddenException.NotBookingOwner();
+        }
 
         booking.Cancel(_timeProvider.GetUtcNow().UtcDateTime);
 
@@ -85,6 +97,8 @@ internal sealed class BookingService : IBookingService
 
         return booking;
     }
+
+    private static NotFoundException BookingNotFound(int id) => new($"Booking {id} was not found.");
 
     private void EnsureWithinTimeLimits(DateTime startUtc, DateTime endUtc, DateTime nowUtc)
     {

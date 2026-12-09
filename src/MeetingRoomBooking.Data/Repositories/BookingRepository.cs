@@ -45,6 +45,20 @@ internal sealed class BookingRepository : IBookingRepository
             .ThenBy(booking => booking.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Booking>> GetByOwnerAsync(
+        int ownerId, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var bookings = await _dbContext.Bookings
+            .AsNoTracking()
+            .Where(booking => booking.OwnerId == ownerId)
+            .ToListAsync(cancellationToken);
+
+        var upcoming = bookings.Where(booking => booking.EndUtc > nowUtc).OrderBy(booking => booking.StartUtc);
+        var past = bookings.Where(booking => booking.EndUtc <= nowUtc).OrderByDescending(booking => booking.StartUtc);
+
+        return upcoming.Concat(past).ToList();
+    }
+
     public async Task AddAsync(Booking booking, CancellationToken cancellationToken)
     {
         _dbContext.Bookings.Add(booking);

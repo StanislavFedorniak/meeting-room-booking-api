@@ -7,9 +7,10 @@ public class Booking
 {
     public const int TitleMaxLength = 200;
 
-    public Booking(int roomId, string title, DateTime startUtc, DateTime endUtc, DateTime createdAtUtc)
+    public Booking(int roomId, int ownerId, string title, DateTime startUtc, DateTime endUtc, DateTime createdAtUtc)
     {
         RoomId = roomId;
+        OwnerId = ownerId;
         Title = title;
         StartUtc = startUtc;
         EndUtc = endUtc;
@@ -20,6 +21,8 @@ public class Booking
     public int Id { get; private set; }
 
     public int RoomId { get; private set; }
+
+    public int OwnerId { get; private set; }
 
     public string Title { get; private set; }
 

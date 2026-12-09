@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
+using MeetingRoomBooking.Core.Enums;
+using MeetingRoomBooking.Services.Bookings;
 
 namespace MeetingRoomBooking.Api.Security;
 
@@ -17,4 +19,11 @@ internal static class ClaimsPrincipalExtensions
             ? userId
             : throw new InvalidOperationException("The authenticated principal has no valid user id claim.");
     }
+
+    /// <summary>
+    /// The authenticated user as the actor of a booking operation.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The principal carries no valid user id.</exception>
+    public static Actor GetActor(this ClaimsPrincipal principal) =>
+        new(principal.GetUserId(), principal.IsInRole(nameof(UserRole.Admin)));
 }

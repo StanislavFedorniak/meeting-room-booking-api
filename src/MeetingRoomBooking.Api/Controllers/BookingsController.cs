@@ -1,4 +1,5 @@
 using MeetingRoomBooking.Api.Bookings;
+using MeetingRoomBooking.Api.Security;
 using MeetingRoomBooking.Services.Bookings;
 using Microsoft.AspNetCore.Mvc;
 
@@ -21,9 +22,20 @@ public sealed class BookingsController : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     public async Task<ActionResult<BookingResponse>> GetById(int id, CancellationToken cancellationToken)
     {
-        var booking = await _bookingService.GetByIdAsync(id, cancellationToken);
+        var actor = User.GetActor();
+        var booking = await _bookingService.GetByIdAsync(id, actor, cancellationToken);
 
-        return Ok(BookingResponse.FromEntity(booking));
+        return Ok(BookingResponse.FromEntity(booking, actor.UserId));
+    }
+
+    [HttpGet("mine")]
+    [ProducesResponseType<IReadOnlyList<BookingResponse>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<BookingResponse>>> GetMine(CancellationToken cancellationToken)
+    {
+        var actor = User.GetActor();
+        var bookings = await _bookingService.GetMineAsync(actor, cancellationToken);
+
+        return Ok(bookings.Select(booking => BookingResponse.FromEntity(booking, actor.UserId)).ToList());
     }
 
     [HttpPost]
@@ -40,19 +52,23 @@ public sealed class BookingsController : ControllerBase
             request.Start!.Value.UtcDateTime,
             request.End!.Value.UtcDateTime);
 
-        var booking = await _bookingService.CreateAsync(input, cancellationToken);
+        var actor = User.GetActor();
+        var booking = await _bookingService.CreateAsync(input, actor, cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = booking.Id }, BookingResponse.FromEntity(booking));
+        return CreatedAtAction(
+            nameof(GetById), new { id = booking.Id }, BookingResponse.FromEntity(booking, actor.UserId));
     }
 
     [HttpPost("{id:int}/cancel")]
     [ProducesResponseType<BookingResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
     public async Task<ActionResult<BookingResponse>> Cancel(int id, CancellationToken cancellationToken)
     {
-        var booking = await _bookingService.CancelAsync(id, cancellationToken);
+        var actor = User.GetActor();
+        var booking = await _bookingService.CancelAsync(id, actor, cancellationToken);
 
-        return Ok(BookingResponse.FromEntity(booking));
+        return Ok(BookingResponse.FromEntity(booking, actor.UserId));
     }
 }

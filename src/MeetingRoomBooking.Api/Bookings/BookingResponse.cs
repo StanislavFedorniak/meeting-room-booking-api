@@ -12,7 +12,8 @@ public sealed record BookingResponse
         DateTime endUtc,
         string status,
         DateTime createdAtUtc,
-        DateTime? cancelledAtUtc)
+        DateTime? cancelledAtUtc,
+        bool isMine)
     {
         Id = id;
         RoomId = roomId;
@@ -22,6 +23,7 @@ public sealed record BookingResponse
         Status = status;
         CreatedAtUtc = createdAtUtc;
         CancelledAtUtc = cancelledAtUtc;
+        IsMine = isMine;
     }
 
     public int Id { get; }
@@ -40,7 +42,10 @@ public sealed record BookingResponse
 
     public DateTime? CancelledAtUtc { get; }
 
-    public static BookingResponse FromEntity(Booking booking) => new(
+    /// <summary>Whether the current user owns the booking; the owner's identity is never exposed.</summary>
+    public bool IsMine { get; }
+
+    public static BookingResponse FromEntity(Booking booking, int currentUserId) => new(
         booking.Id,
         booking.RoomId,
         booking.Title,
@@ -48,5 +53,6 @@ public sealed record BookingResponse
         booking.EndUtc,
         booking.Status.ToString(),
         booking.CreatedAtUtc,
-        booking.CancelledAtUtc);
+        booking.CancelledAtUtc,
+        booking.OwnerId == currentUserId);
 }

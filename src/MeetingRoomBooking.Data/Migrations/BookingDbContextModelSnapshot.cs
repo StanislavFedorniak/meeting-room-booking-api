@@ -40,6 +40,9 @@ namespace MeetingRoomBooking.Data.Migrations
                     b.Property<DateTime>("EndUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("OwnerId")
+                        .HasColumnType("integer");
+
                     b.Property<int>("RoomId")
                         .HasColumnType("integer");
 
@@ -63,6 +66,8 @@ namespace MeetingRoomBooking.Data.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
 
                     b.HasIndex("RoomId", "StartUtc");
 
@@ -153,6 +158,12 @@ namespace MeetingRoomBooking.Data.Migrations
 
             modelBuilder.Entity("MeetingRoomBooking.Core.Entities.Booking", b =>
                 {
+                    b.HasOne("MeetingRoomBooking.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("MeetingRoomBooking.Core.Entities.Room", null)
                         .WithMany()
                         .HasForeignKey("RoomId")

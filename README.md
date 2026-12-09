@@ -135,9 +135,10 @@ All times are in UTC. Request times must be ISO 8601 with an explicit offset or 
 | `GET` | `/api/users/me` | The current user | 200 | — |
 | `GET` | `/api/rooms` | List rooms, ordered by name | 200 | — |
 | `GET` | `/api/rooms/{roomId}/bookings?date=YYYY-MM-DD` | Active bookings of a room that overlap the UTC day, ordered by start | 200 | 400, 404 |
-| `GET` | `/api/bookings/{id}` | Get a booking, including a cancelled one | 200 | 404 |
-| `POST` | `/api/bookings` | Create a booking | 201 + `Location` | 400, 404, 409 |
-| `POST` | `/api/bookings/{id}/cancel` | Cancel a booking | 200 | 404, 409 |
+| `GET` | `/api/bookings/mine` | The current user's bookings in any status, upcoming first | 200 | — |
+| `GET` | `/api/bookings/{id}` | Get your own booking (any booking for an admin), including a cancelled one | 200 | 404 |
+| `POST` | `/api/bookings` | Create a booking owned by the current user | 201 + `Location` | 400, 404, 409 |
+| `POST` | `/api/bookings/{id}/cancel` | Cancel your own booking (any booking for an admin) | 200 | 403, 404, 409 |
 
 ### Log in
 
@@ -196,7 +197,7 @@ Content-Type: application/json
 }
 ```
 
-All fields are required; `title` is trimmed, not blank, at most 200 characters. Response `201 Created` with `Location: /api/bookings/1`:
+All fields are required; `title` is trimmed, not blank, at most 200 characters. The owner is always the user from the token; an `ownerId` in the body is ignored. Response `201 Created` with `Location: /api/bookings/1`:
 
 ```json
 {
@@ -207,9 +208,12 @@ All fields are required; `title` is trimmed, not blank, at most 200 characters. 
   "endUtc": "2026-12-10T10:00:00Z",
   "status": "Active",
   "createdAtUtc": "2026-12-08T13:47:09.680157Z",
-  "cancelledAtUtc": null
+  "cancelledAtUtc": null,
+  "isMine": true
 }
 ```
+
+`isMine` tells whether the current user owns the booking. Booking responses never carry the owner's id, name or email.
 
 ### Room schedule for a UTC date
 
@@ -217,7 +221,15 @@ All fields are required; `title` is trimmed, not blank, at most 200 characters. 
 GET /api/rooms/1/bookings?date=2026-12-11
 ```
 
-Returns a list of bookings in the same shape, including those that only partly overlap the day: a booking from `2026-12-10T23:00Z` to `2026-12-11T01:00Z` is returned for both dates.
+Returns a list of bookings in the same shape, including those that only partly overlap the day: a booking from `2026-12-10T23:00Z` to `2026-12-11T01:00Z` is returned for both dates. Every authenticated user sees all bookings of the room; other users' bookings have `isMine: false`.
+
+### My bookings
+
+```http
+GET /api/bookings/mine
+```
+
+Returns the current user's bookings in every status: those that have not ended yet first, earliest start first, then past ones, latest start first. There is no paging.
 
 ### Cancel a booking
 
@@ -226,6 +238,15 @@ POST /api/bookings/1/cancel
 ```
 
 Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set. It is a `POST` rather than `DELETE` because the record is kept.
+
+### Ownership
+
+Every booking has an owner: the user who created it. Ownership is checked in the service layer, not only in the client.
+
+- **Rooms and schedules** are visible to every authenticated user.
+- **Owner or admin.** Only the owner, or a user with the `Admin` role, can view a booking by id or cancel it.
+- **Another user's booking:** `GET /api/bookings/{id}` returns 404, so details of other users' bookings are not revealed. `POST /api/bookings/{id}/cancel` returns 403: the booking id is visible in the room schedule anyway, and a clear "not allowed" is more useful to the client than a misleading "not found".
+- **Bookings made before ownership existed** are assigned by the migration to a system user `legacy-owner@system.local`, created only when such bookings exist. It has no password, so nobody can log in as it; an admin can cancel these bookings.
 
 ## Booking rules
 
@@ -255,7 +276,7 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 404 unknown room or booking, 409 overlap, already cancelled, already started, changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
 
 ```json
 {
@@ -294,6 +315,12 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `Register_NewUser_Returns201AndUserCanLogIn` | Register returns 201 with `Location`, normalizes the email, trims the display name, assigns the `User` role, and the new user can log in. |
 | `Register_EmailAlreadyRegisteredInAnyCase_Returns409` | Registering an existing email in another letter case returns 409. |
 | `Register_InvalidInput_Returns400ValidationProblemDetails` | Invalid email, short password and blank display name return 400 with the right error key. |
+| `CancelBooking_ByAnotherUser_Returns403AndKeepsBooking` | Bob cannot cancel Alice's booking: 403 ProblemDetails, and the booking stays active. |
+| `GetBooking_ByAnotherUser_Returns404` | Bob gets 404 ProblemDetails for Alice's booking by id. |
+| `Admin_CanViewAndCancelAnotherUsersBooking` | An admin can view and cancel Alice's booking. |
+| `RoomSchedule_ShowsEveryonesBookingsWithIsMineAndNoOwnerData` | Bob sees Alice's booking in the schedule with `isMine: false` and his own with `isMine: true`; the response has no emails or owner fields. |
+| `CreateBooking_OwnerIdInBody_IsIgnored` | An `ownerId` in the request body does not change the owner: the booking belongs to the caller. |
+| `GetMine_ReturnsOnlyOwnBookingsUpcomingFirstThenPastLatestFirst` | `GET /api/bookings/mine` returns only the caller's bookings, upcoming by start, then past from the latest. |
 
 ### Run the tests
 
