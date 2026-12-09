@@ -27,6 +27,9 @@ public sealed class ConflictException : DomainException
     public static ConflictException BookingModifiedConcurrently() =>
         new("The booking was changed by another request. Reload it and try again.");
 
+    public static ConflictException PaymentModifiedConcurrently() =>
+        new("The payment or its booking was changed by another request. Retry the notification.");
+
     public static ConflictException EmailAlreadyRegistered() =>
         new("A user with this email is already registered.");
 }

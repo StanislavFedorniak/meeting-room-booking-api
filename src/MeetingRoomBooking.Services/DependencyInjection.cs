@@ -32,6 +32,8 @@ public static class DependencyInjection
         services.AddScoped<ICurrencyConverter, CurrencyConverter>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<PaymentProviderResolver>();
 
         return services;
     }

@@ -24,6 +24,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Default: Host=db;Port=5432;Database=meeting_room_booking;Username=postgres;Password=postgres;GSS Encryption Mode=Disable
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-compose-dev-only-signing-key-do-not-use-in-production-0123}
+      Payments__Mock__SigningKey: ${MOCK_PAYMENTS_SIGNING_KEY:-compose-dev-only-mock-payments-key-0123456789}
     ports:
       - "5080:8080"
 
