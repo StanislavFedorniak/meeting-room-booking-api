@@ -4,6 +4,8 @@
 
 A small ASP.NET Core Web API for booking meeting rooms. It lists rooms, shows a room's schedule for a UTC date, creates bookings without overlaps and cancels bookings while keeping their history.
 
+Users log in and get a JWT; every booking has an owner, and only the owner or an admin can change it. Some rooms are paid: their bookings wait for payment through a pluggable payment provider (a mock one for local runs) and expire when not paid in time. The amount can be entered in any currency and is converted to EUR with rates from Frankfurter.
+
 ## Quick start
 
 ```bash
@@ -16,7 +18,7 @@ npm ci
 npm start                      # optional UI
 ```
 
-Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200
+Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200. Log in as `alice@example.com` / `Password123!` (see [Authentication](#authentication)); a full paid booking from the command line is in [Paid booking walkthrough](#paid-booking-walkthrough).
 
 ## Tech stack
 
@@ -66,15 +68,16 @@ The API runs on `http://localhost:5080`, with Swagger UI at `/swagger`. Stop wit
 
 ### Database
 
-No manual setup. In `Development` (both options above) the API applies EF Core migrations on startup. They create the schema, the `btree_gist` extension, the overlap constraint (see [Booking rules](#booking-rules)) and seed three rooms:
+No manual setup. In `Development` (both options above) the API applies EF Core migrations on startup. They create the schema, the `btree_gist` extension, the overlap constraint (see [Booking rules](#booking-rules)) and seed four rooms:
 
-| Id | Name | Capacity |
-|---|---|---|
-| 1 | Orion | 4 |
-| 2 | Vega | 8 |
-| 3 | Andromeda | 16 |
+| Id | Name | Capacity | Price per hour |
+|---|---|---|---|
+| 1 | Orion | 4 | free |
+| 2 | Vega | 8 | free |
+| 3 | Andromeda | 16 | free |
+| 4 | Sirius | 10 | 25.00 EUR |
 
-The connection string is `ConnectionStrings:Default` in `src/MeetingRoomBooking.Api/appsettings.Development.json`.
+The connection string is `ConnectionStrings:Default` in `src/MeetingRoomBooking.Api/appsettings.Development.json` (see [Configuration](#configuration)).
 
 In `Development` the API also adds test users if they are missing (see [Authentication](#authentication)). They are created at startup, not by a migration, so accounts with known passwords never reach a non-development database.
 
@@ -124,7 +127,15 @@ Settings come from the `Jwt` section and are validated on startup:
 
 Docker Compose passes the key as `Jwt__SigningKey` and uses the `JWT_SIGNING_KEY` environment variable when it is set. Outside `Development` the key must come from the environment; the app does not start without it.
 
-Known limitations: no refresh tokens (log in again after expiry), no logout or token revocation, no password reset, no external identity providers.
+With curl, log in and keep the token in a variable:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:5080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","password":"Password123!"}' | jq -r .accessToken)
+
+curl -s http://localhost:5080/api/rooms -H "Authorization: Bearer $TOKEN"
+```
 
 ## API reference
 
@@ -345,7 +356,7 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 
 Allowed transitions: `PendingPayment → Confirmed | PaymentFailed | Expired | Cancelled` and `Confirmed → Cancelled`. Any other change returns 409. A pending booking is confirmed or failed only by a payment notification (see [Payments](#payments)).
 
-**Expiry.** A background service expires overdue pending bookings every `Bookings:ExpirySweepInterval`. The exclusion constraint cannot compare with the current time, so creating a booking also first expires the overdue pending bookings of the same room: a stale pending booking never blocks a new one. Known limitation: between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to one interval.
+**Expiry.** A background service expires overdue pending bookings every `Bookings:ExpirySweepInterval`. The exclusion constraint cannot compare with the current time, so creating a booking also first expires the overdue pending bookings of the same room: a stale pending booking never blocks a new one.
 
 The migration that introduced this lifecycle renamed the Day 1 `Active` status to `Confirmed`.
 
@@ -366,8 +377,6 @@ The booking stores `priceEur`, the original `amount` and `currency`, `amountEur`
 |---|---|---|
 | `ExchangeRates:BaseUrl` | `https://api.frankfurter.dev/` | Base URL of the Frankfurter API |
 | `ExchangeRates:Timeout` | `00:00:05` | Timeout of one attempt; the whole call, retries included, is limited to 3× this value |
-
-Known limitations: rates are not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published rate (on weekends and holidays it may be a few days old, see `exchangeRateDate`); an amount above the price is accepted as is (no change is returned); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
 
 ## Payments
 
@@ -395,7 +404,7 @@ Content-Type: application/json
 { "outcome": "Succeeded" }
 ```
 
-It returns the booking afterwards. Outside `Development` it returns 404.
+It returns the booking afterwards (its `payment` is `null` here; `GET /api/bookings/{id}` shows the payment status). Outside `Development` it returns 404.
 
 **Processing a notification:**
 
@@ -421,7 +430,65 @@ If the provider cannot start a payment, the booking is marked `PaymentFailed` (i
 
 Docker Compose passes the mock key as `Payments__Mock__SigningKey` (or `MOCK_PAYMENTS_SIGNING_KEY` when set). The app does not start without it.
 
-Known limitations: refunds are not performed, a payment in `RefundRequired` has to be refunded by hand; a failed or expired booking cannot be paid again, the user creates a new booking; the booking is saved before the payment is started, so if saving the payment itself fails, the booking stays pending until it expires; the notification endpoint answers with an empty 200, real providers may expect a provider-specific acknowledgement.
+### Paid booking walkthrough
+
+The whole paid flow with curl and [jq](https://jqlang.org/) against a running API in `Development` (bash; in PowerShell use `Invoke-RestMethod` with the same requests). Pick a free slot in the next 90 days; the dates below are examples.
+
+1. Log in as Alice:
+
+   ```bash
+   B=http://localhost:5080
+   TOKEN=$(curl -s -X POST $B/api/auth/login -H "Content-Type: application/json" \
+     -d '{"email":"alice@example.com","password":"Password123!"}' | jq -r .accessToken)
+   ```
+
+2. Book the paid room Sirius (id 4) for one hour, paying 25 EUR (or, for example, `"amount": 1300, "currency": "UAH"`, which is converted to EUR):
+
+   ```bash
+   BOOKING=$(curl -s -X POST $B/api/bookings -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"roomId":4,"title":"Client workshop","start":"2026-12-14T10:00:00Z","end":"2026-12-14T11:00:00Z","amount":25,"currency":"EUR"}')
+   echo "$BOOKING" | jq '{id, status, paymentDueAtUtc, charge, payment}'
+   ID=$(echo "$BOOKING" | jq -r .id); REF=$(echo "$BOOKING" | jq -r .payment.reference)
+   ```
+
+   `status` is `PendingPayment`, `paymentDueAtUtc` is 15 minutes later, and `payment` has `status: "Pending"` and the mock reference. The slot is now held: the room schedule shows the booking, and an overlapping booking gets 409.
+
+3. Pay: make the mock provider send a signed success notification (use `"Failed"` to see the failure path):
+
+   ```bash
+   curl -s -X POST $B/api/payments/mock/$REF/simulate -H "Authorization: Bearer $TOKEN" \
+     -H "Content-Type: application/json" -d '{"outcome":"Succeeded"}' | jq .status   # "Confirmed"
+   ```
+
+4. Check the result, then repeat step 3: the duplicate notification returns 200 and changes nothing.
+
+   ```bash
+   curl -s $B/api/bookings/$ID -H "Authorization: Bearer $TOKEN" | jq '{status, payment}'
+   ```
+
+   The booking is `Confirmed`, the payment `Succeeded` with `completedAtUtc`. With `"Failed"` instead, the booking is `PaymentFailed` and the slot is free again. Without paying, the booking becomes `Expired` within `Payments:PendingTimeout` plus one sweep interval.
+
+5. Optionally clean up: `curl -s -X POST $B/api/bookings/$ID/cancel -H "Authorization: Bearer $TOKEN"`.
+
+The same steps work in Swagger UI: **Authorize** with the token from login, then call the endpoints in the same order.
+
+## Configuration
+
+Defaults are in `src/MeetingRoomBooking.Api/appsettings.json`; `appsettings.Development.json` adds the local connection string, the dev-only signing keys and CORS. Any key can be overridden with an environment variable, using `__` for `:` (`Payments__PendingTimeout=00:05:00`). The `Jwt`, `Bookings`, `Payments` and `ExchangeRates` sections are validated on startup, so a missing key or an invalid value stops the app with a clear error instead of failing at the first request.
+
+| Key | Described in |
+|---|---|
+| `ConnectionStrings:Default` | [Database](#database) |
+| `Jwt:SigningKey`, `Jwt:Issuer`, `Jwt:Audience`, `Jwt:AccessTokenLifetime` | [Authentication](#authentication) |
+| `Bookings:MinDuration`, `Bookings:MaxDuration`, `Bookings:BookingHorizon`, `Bookings:ExpirySweepInterval` | [Booking rules](#booking-rules) |
+| `Payments:PendingTimeout` | [Booking rules](#booking-rules) |
+| `Payments:Provider`, `Payments:Mock:SigningKey`, `Payments:Mock:CheckoutBaseUrl` | [Payments](#payments) |
+| `ExchangeRates:BaseUrl`, `ExchangeRates:Timeout` | [Currency conversion](#currency-conversion) |
+| `Cors:AllowedOrigins` | Origins allowed to call the API from a browser; `http://localhost:4200` (the client) in `Development`, none otherwise |
+
+Outside `Development`, `ConnectionStrings:Default`, `Jwt:SigningKey` and `Payments:Mock:SigningKey` must come from the environment. Docker Compose runs the API in `Development` and sets the first three through environment variables (see `docker-compose.yml`).
+
+`Development` (`ASPNETCORE_ENVIRONMENT=Development`) turns on: applying migrations at startup, the test users, the OpenAPI document and Swagger UI, and the mock payment `simulate` endpoint.
 
 ## Errors
 
@@ -504,6 +571,25 @@ Docker must be running; no database setup is needed. One PostgreSQL container se
 
 The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
 
+## Assumptions and known limitations
+
+Assumptions:
+
+- All times are UTC; a schedule date is a UTC day. Request times without an offset are rejected rather than guessed.
+- Room prices are in EUR per hour, and the price of a booking is the hourly price × its duration.
+- For a paid room the user enters the amount they pay, in any currency; it is converted to EUR and must cover the price. A larger amount is accepted as is.
+- Rooms and schedules are public to every logged-in user; booking details beyond the schedule, and changes, are for the owner or an admin only. Users who register get the `User` role; admins exist only as seeded accounts.
+- Only `Confirmed` is a confirmed reservation; a `PendingPayment` booking still holds its slot until it is paid, fails or expires.
+
+Known limitations:
+
+- **Authentication:** no refresh tokens (log in again after expiry), no logout or token revocation, no password reset, no external identity providers. Test users and their passwords exist only in `Development`.
+- **Expiry:** between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to `Bookings:ExpirySweepInterval`; it no longer blocks new bookings of the slot.
+- **Exchange rates:** not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published one (on weekends and holidays it may be a few days old, see `exchangeRateDate`); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
+- **Payments:** only the mock provider exists, with a placeholder checkout URL. Refunds are not performed: a payment in `RefundRequired` (late, mismatched or for a cancelled booking) has to be refunded by hand. A failed or expired booking cannot be paid again; the user creates a new one. The booking is saved before the payment is started, so if saving the payment itself fails, the booking stays pending until it expires. The notification endpoint answers with an empty 200; real providers may expect a provider-specific acknowledgement.
+- **Client:** the Angular screen does not log in yet, so it gets 401 from the API.
+- **Lists:** `GET /api/bookings/mine` and the room schedule have no paging.
+
 ## AI usage
 
-The project was implemented with Claude Code. Every prompt used is listed in chronological order in [PROMPTS.md](PROMPTS.md).
+The project was implemented with Claude Code. Every prompt used is listed in chronological order: Day 1 in [PROMPTS.md](PROMPTS.md), Day 2 in [PROMPTS2.md](PROMPTS2.md).
