@@ -15,15 +15,17 @@ public interface IBookingService
     Task<IReadOnlyList<Booking>> GetMineAsync(Actor actor, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Creates a booking owned by the actor.
+    /// Creates a booking owned by the actor: confirmed for a free room, pending payment for a paid one.
+    /// Overdue pending bookings of the room are expired first, so they never block the slot.
     /// </summary>
     /// <exception cref="Core.Exceptions.DomainValidationException">The end is not after the start.</exception>
     /// <exception cref="Core.Exceptions.NotFoundException">The room does not exist.</exception>
-    /// <exception cref="Core.Exceptions.ConflictException">An active booking of the room overlaps the range.</exception>
+    /// <exception cref="Core.Exceptions.ConflictException">A slot-holding booking of the room overlaps the range.</exception>
     Task<Booking> CreateAsync(CreateBookingInput input, Actor actor, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Active bookings of the room that overlap the UTC day <paramref name="date"/>, ordered by start.
+    /// Confirmed and pending-payment bookings of the room that overlap the UTC day <paramref name="date"/>,
+    /// ordered by start.
     /// </summary>
     /// <exception cref="Core.Exceptions.DomainValidationException">The day after the date is out of range.</exception>
     /// <exception cref="Core.Exceptions.NotFoundException">The room does not exist.</exception>
@@ -36,6 +38,8 @@ public interface IBookingService
     /// <exception cref="Core.Exceptions.ForbiddenException">
     /// The booking belongs to another user and the actor is not an administrator.
     /// </exception>
-    /// <exception cref="Core.Exceptions.ConflictException">The booking is already cancelled.</exception>
+    /// <exception cref="Core.Exceptions.ConflictException">
+    /// The booking is already cancelled, no longer holds its slot, or has already started.
+    /// </exception>
     Task<Booking> CancelAsync(int id, Actor actor, CancellationToken cancellationToken);
 }

@@ -1,3 +1,5 @@
+using MeetingRoomBooking.Core.Enums;
+
 namespace MeetingRoomBooking.Core.Exceptions;
 
 public sealed class ConflictException : DomainException
@@ -8,10 +10,16 @@ public sealed class ConflictException : DomainException
     }
 
     public static ConflictException BookingOverlap() =>
-        new("The room already has an active booking that overlaps the requested time range.");
+        new("The room is already booked or held for payment for part of the requested time range.");
 
     public static ConflictException BookingAlreadyCancelled() =>
         new("The booking is already cancelled.");
+
+    public static ConflictException BookingStatusTransitionNotAllowed(BookingStatus status, string action) =>
+        new($"A booking in status {status} cannot be {action}.");
+
+    public static ConflictException BookingPaymentNotDueYet() =>
+        new("The booking's payment is not due yet.");
 
     public static ConflictException BookingAlreadyStarted() =>
         new("The booking has already started and can no longer be cancelled.");

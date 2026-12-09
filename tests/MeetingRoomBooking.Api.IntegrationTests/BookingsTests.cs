@@ -25,7 +25,7 @@ public sealed class BookingsTests : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task CreateBooking_OverlappingActiveBooking_Returns409_BackToBackBooking_Returns201()
+    public async Task CreateBooking_OverlappingConfirmedBooking_Returns409_BackToBackBooking_Returns201()
     {
         using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
@@ -103,7 +103,7 @@ public sealed class BookingsTests : IAsyncLifetime
 
         var stored = await laterClient.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
         Assert.NotNull(stored);
-        Assert.Equal("Active", stored.Status);
+        Assert.Equal("Confirmed", stored.Status);
     }
 
     private static Task<HttpResponseMessage> PostBookingAsync(HttpClient client, string title, string start, string end) =>

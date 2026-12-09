@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using MeetingRoomBooking.Api.Auth;
 using MeetingRoomBooking.Data;
 using MeetingRoomBooking.Data.Seeding;
+using MeetingRoomBooking.Services.Bookings;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -31,6 +32,17 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:18-alpine").Build();
 
     public TestTimeProvider Time { get; } = new(DefaultUtcNow);
+
+    /// <summary>
+    /// Runs the expiry sweep once, as the background worker would; the worker itself never ticks during a test run.
+    /// </summary>
+    public async Task<int> RunExpirySweepAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var expiryService = scope.ServiceProvider.GetRequiredService<IBookingExpiryService>();
+
+        return await expiryService.ExpireOverdueAsync(null, cancellationToken);
+    }
 
     public async ValueTask InitializeAsync()
     {
@@ -84,6 +96,7 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Default", _database.GetConnectionString());
+        builder.UseSetting("Bookings:ExpirySweepInterval", "1.00:00:00");
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Time));
     }
 }

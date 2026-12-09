@@ -1,4 +1,5 @@
 using MeetingRoomBooking.Core.Entities;
+using MeetingRoomBooking.Core.Enums;
 
 namespace MeetingRoomBooking.Api.Bookings;
 
@@ -13,6 +14,7 @@ public sealed record BookingResponse
         string status,
         DateTime createdAtUtc,
         DateTime? cancelledAtUtc,
+        DateTime? paymentDueAtUtc,
         bool isMine)
     {
         Id = id;
@@ -23,6 +25,7 @@ public sealed record BookingResponse
         Status = status;
         CreatedAtUtc = createdAtUtc;
         CancelledAtUtc = cancelledAtUtc;
+        PaymentDueAtUtc = paymentDueAtUtc;
         IsMine = isMine;
     }
 
@@ -42,6 +45,9 @@ public sealed record BookingResponse
 
     public DateTime? CancelledAtUtc { get; }
 
+    /// <summary>When payment must be completed by; set only while the booking is pending payment.</summary>
+    public DateTime? PaymentDueAtUtc { get; }
+
     /// <summary>Whether the current user owns the booking; the owner's identity is never exposed.</summary>
     public bool IsMine { get; }
 
@@ -54,5 +60,6 @@ public sealed record BookingResponse
         booking.Status.ToString(),
         booking.CreatedAtUtc,
         booking.CancelledAtUtc,
+        booking.Status == BookingStatus.PendingPayment ? booking.PaymentDueAtUtc : null,
         booking.OwnerId == currentUserId);
 }

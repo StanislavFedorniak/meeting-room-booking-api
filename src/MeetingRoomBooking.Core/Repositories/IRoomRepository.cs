@@ -6,5 +6,7 @@ public interface IRoomRepository
 {
     Task<IReadOnlyList<Room>> GetAllAsync(CancellationToken cancellationToken);
 
+    Task<Room?> GetByIdAsync(int id, CancellationToken cancellationToken);
+
     Task<bool> ExistsAsync(int id, CancellationToken cancellationToken);
 }

@@ -1,4 +1,5 @@
 using MeetingRoomBooking.Core.Entities;
+using MeetingRoomBooking.Core.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -32,6 +33,11 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
             .HasForeignKey(booking => booking.OwnerId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.Ignore(booking => booking.HoldsSlot);
+
         builder.HasIndex(booking => new { booking.RoomId, booking.StartUtc });
+
+        builder.HasIndex(booking => booking.PaymentDueAtUtc)
+            .HasFilter($"\"Status\" = '{nameof(BookingStatus.PendingPayment)}'");
     }
 }

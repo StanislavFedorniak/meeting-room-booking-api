@@ -19,6 +19,11 @@ internal sealed class RoomRepository : IRoomRepository
             .OrderBy(room => room.Name)
             .ToListAsync(cancellationToken);
 
+    public Task<Room?> GetByIdAsync(int id, CancellationToken cancellationToken) =>
+        _dbContext.Rooms
+            .AsNoTracking()
+            .FirstOrDefaultAsync(room => room.Id == id, cancellationToken);
+
     public Task<bool> ExistsAsync(int id, CancellationToken cancellationToken) =>
         _dbContext.Rooms.AnyAsync(room => room.Id == id, cancellationToken);
 }

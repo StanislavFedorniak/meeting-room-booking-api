@@ -133,8 +133,8 @@ All times are in UTC. Request times must be ISO 8601 with an explicit offset or 
 | `POST` | `/api/auth/login` | Log in and get an access token (anonymous) | 200 | 400, 401 |
 | `POST` | `/api/auth/register` | Register a user with the `User` role (anonymous) | 201 + `Location` | 400, 409 |
 | `GET` | `/api/users/me` | The current user | 200 | — |
-| `GET` | `/api/rooms` | List rooms, ordered by name | 200 | — |
-| `GET` | `/api/rooms/{roomId}/bookings?date=YYYY-MM-DD` | Active bookings of a room that overlap the UTC day, ordered by start | 200 | 400, 404 |
+| `GET` | `/api/rooms` | List rooms with their price, ordered by name | 200 | — |
+| `GET` | `/api/rooms/{roomId}/bookings?date=YYYY-MM-DD` | Confirmed and pending-payment bookings of a room that overlap the UTC day, ordered by start | 200 | 400, 404 |
 | `GET` | `/api/bookings/mine` | The current user's bookings in any status, upcoming first | 200 | — |
 | `GET` | `/api/bookings/{id}` | Get your own booking (any booking for an admin), including a cancelled one | 200 | 404 |
 | `POST` | `/api/bookings` | Create a booking owned by the current user | 201 + `Location` | 400, 404, 409 |
@@ -177,11 +177,14 @@ GET /api/rooms
 
 ```json
 [
-  { "id": 3, "name": "Andromeda", "capacity": 16 },
-  { "id": 1, "name": "Orion", "capacity": 4 },
-  { "id": 2, "name": "Vega", "capacity": 8 }
+  { "id": 3, "name": "Andromeda", "capacity": 16, "pricePerHourEur": null, "isPaid": false },
+  { "id": 1, "name": "Orion", "capacity": 4, "pricePerHourEur": null, "isPaid": false },
+  { "id": 4, "name": "Sirius", "capacity": 10, "pricePerHourEur": 25.00, "isPaid": true },
+  { "id": 2, "name": "Vega", "capacity": 8, "pricePerHourEur": null, "isPaid": false }
 ]
 ```
+
+`pricePerHourEur` is `null` for a free room. Orion, Vega and Andromeda are free; Sirius is the seeded paid room.
 
 ### Create a booking
 
@@ -206,12 +209,15 @@ All fields are required; `title` is trimmed, not blank, at most 200 characters. 
   "title": "Sprint planning",
   "startUtc": "2026-12-10T09:00:00Z",
   "endUtc": "2026-12-10T10:00:00Z",
-  "status": "Active",
+  "status": "Confirmed",
   "createdAtUtc": "2026-12-08T13:47:09.680157Z",
   "cancelledAtUtc": null,
+  "paymentDueAtUtc": null,
   "isMine": true
 }
 ```
+
+A booking of a free room is `Confirmed` at once. A booking of a paid room is created as `PendingPayment` with `paymentDueAtUtc` (creation time + `Payments:PendingTimeout`); `paymentDueAtUtc` is set only while the booking is pending. See [Booking lifecycle](#booking-lifecycle).
 
 `isMine` tells whether the current user owns the booking. Booking responses never carry the owner's id, name or email.
 
@@ -221,7 +227,7 @@ All fields are required; `title` is trimmed, not blank, at most 200 characters. 
 GET /api/rooms/1/bookings?date=2026-12-11
 ```
 
-Returns a list of bookings in the same shape, including those that only partly overlap the day: a booking from `2026-12-10T23:00Z` to `2026-12-11T01:00Z` is returned for both dates. Every authenticated user sees all bookings of the room; other users' bookings have `isMine: false`.
+Returns the bookings that hold the slot (`Confirmed` and `PendingPayment`, with their `status`) in the same shape, including those that only partly overlap the day: a booking from `2026-12-10T23:00Z` to `2026-12-11T01:00Z` is returned for both dates. Every authenticated user sees all bookings of the room; other users' bookings have `isMine: false`.
 
 ### My bookings
 
@@ -237,7 +243,7 @@ Returns the current user's bookings in every status: those that have not ended y
 POST /api/bookings/1/cancel
 ```
 
-Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set. It is a `POST` rather than `DELETE` because the record is kept.
+Returns `200 OK` with the booking in `Cancelled` status and `cancelledAtUtc` set. It is a `POST` rather than `DELETE` because the record is kept. Both `Confirmed` and `PendingPayment` bookings can be cancelled; cancelling a pending one stops waiting for its payment.
 
 ### Ownership
 
@@ -252,16 +258,16 @@ Every booking has an owner: the user who created it. Ownership is checked in the
 
 - **End after start**, otherwise 400.
 - **Time limits**, otherwise 400: `start` is not in the past (error key `start`), at most 90 days ahead (`start`); the duration is from 15 minutes to 8 hours (`end`).
-- **No overlaps** between active bookings of one room, otherwise 409. Bookings are half-open intervals `[start, end)`, so **back-to-back is allowed** (10:00–11:00 after 09:00–10:00).
-- **Cancelled bookings free their slot**: they take no part in the overlap check. Cancel is soft: the row stays with `status = Cancelled`. Cancelling twice returns 409. A booking that has already started cannot be cancelled (409), so history is not rewritten.
+- **No overlaps** between slot-holding bookings (`Confirmed` and `PendingPayment`) of one room, otherwise 409. Bookings are half-open intervals `[start, end)`, so **back-to-back is allowed** (10:00–11:00 after 09:00–10:00).
+- **Cancelled, failed and expired bookings free their slot**: they take no part in the overlap check. Cancel is soft: the row stays with `status = Cancelled`. Cancelling twice returns 409. A booking that has already started cannot be cancelled (409), so history is not rewritten.
 - **Safe under concurrent requests.** Besides the service check, PostgreSQL enforces the rule with an exclusion constraint; a violation (SQLSTATE `23P01`) also returns 409:
 
   ```sql
   EXCLUDE USING gist ("RoomId" WITH =, tstzrange("StartUtc", "EndUtc", '[)') WITH &&)
-  WHERE ("Status" = 'Active')
+  WHERE ("Status" IN ('PendingPayment', 'Confirmed'))
   ```
 
-  Status changes (cancel) use optimistic concurrency with PostgreSQL's `xmin` as the row version: when two requests change the same booking at once, the first one wins and the other gets 409 instead of silently overwriting it.
+  Status changes (cancel, expiry) use optimistic concurrency with PostgreSQL's `xmin` as the row version: when two requests change the same booking at once, the first one wins and the other gets 409 instead of silently overwriting it.
 
 - **UTC days.** The schedule for `date` covers `[date 00:00Z, date+1 00:00Z)`; a booking is included when `start < dayEnd && end > dayStart`. A booking ending exactly at `00:00Z` is not on the next day.
 - **Explicit offsets.** Request times need `Z` or an offset (`+02:00`); a time without one is rejected with 400.
@@ -273,10 +279,28 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 | `Bookings:MinDuration` | `00:15:00` | Shortest allowed booking |
 | `Bookings:MaxDuration` | `08:00:00` | Longest allowed booking |
 | `Bookings:BookingHorizon` | `90.00:00:00` | How far ahead `start` may be |
+| `Bookings:ExpirySweepInterval` | `00:01:00` | How often overdue pending bookings are expired in the background |
+| `Payments:PendingTimeout` | `00:15:00` | How long a booking of a paid room waits for payment |
+
+### Booking lifecycle
+
+| Status | Meaning | Holds the slot |
+|---|---|---|
+| `PendingPayment` | Paid room, waiting for payment until `paymentDueAtUtc` | yes |
+| `Confirmed` | Free room, or paid room after successful payment: the only confirmed reservation | yes |
+| `Cancelled` | Cancelled by the owner or an admin | no |
+| `PaymentFailed` | The payment failed | no |
+| `Expired` | Not paid before `paymentDueAtUtc` | no |
+
+Allowed transitions: `PendingPayment → Confirmed | PaymentFailed | Expired | Cancelled` and `Confirmed → Cancelled`. Any other change returns 409. The payment itself (provider, notifications) is not implemented yet, so for now a pending booking leaves `PendingPayment` only by expiry or cancel.
+
+**Expiry.** A background service expires overdue pending bookings every `Bookings:ExpirySweepInterval`. The exclusion constraint cannot compare with the current time, so creating a booking also first expires the overdue pending bookings of the same room: a stale pending booking never blocks a new one. Known limitation: between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to one interval.
+
+The migration that introduced this lifecycle renamed the Day 1 `Active` status to `Confirmed`.
 
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, a status change not allowed in the current status (for example cancelling an expired booking), changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
 
 ```json
 {
@@ -292,20 +316,20 @@ Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 }
 ```
 
-Other errors carry a `detail` message, for example `"The room already has an active booking that overlaps the requested time range."`.
+Other errors carry a `detail` message, for example `"The room is already booked or held for payment for part of the requested time range."`.
 
 ## Tests
 
-Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock.
+Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock. The background expiry worker is set to a one-day interval so it never runs during a test; expiry tests run the same sweep directly.
 
 | Test | What it checks |
 |---|---|
-| `CreateBooking_OverlappingActiveBooking_Returns409_BackToBackBooking_Returns201` | Creating a booking returns 201 with `Location`. An overlapping booking (sent with a `+02:00` offset) returns 409 ProblemDetails. A back-to-back booking returns 201. |
+| `CreateBooking_OverlappingConfirmedBooking_Returns409_BackToBackBooking_Returns201` | Creating a booking returns 201 with `Location`. An overlapping booking (sent with a `+02:00` offset) returns 409 ProblemDetails. A back-to-back booking returns 201. |
 | `CreateBooking_InvalidInput_Returns400ValidationProblemDetails` | Invalid input returns 400 ValidationProblemDetails with the right error key: `end` equal to `start`, `end` before `start`, empty title, whitespace title, time without offset. |
 | `GetRoomSchedule_BookingSpanningMidnight_AppearsOnBothDaysOrderedByStart` | The schedule uses UTC days. A booking across midnight appears on both days, a booking that ends at `00:00Z` does not appear on the next day, results are ordered by start, and bookings of other rooms are excluded. |
 | `CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot` | Cancelling a booking removes it from the schedule, and the record stays with `Cancelled` status. A second cancel returns 409, and the same slot can be booked again. |
 | `CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails` | Start in the past, a 10-minute and a 9-hour booking, and a start beyond the 90-day horizon return 400 with the right error key. |
-| `CancelBooking_AfterStart_Returns409AndKeepsBooking` | After the clock moves past the start, cancel returns 409 and the booking stays active. |
+| `CancelBooking_AfterStart_Returns409AndKeepsBooking` | After the clock moves past the start, cancel returns 409 and the booking stays confirmed. |
 | `CancelBooking_ConcurrentRequests_ExactlyOneSucceeds` | Ten parallel cancels of one booking: exactly one returns 200, the rest return 409 ProblemDetails, and the booking ends up `Cancelled`. |
 | `GetRooms_WithoutToken_Returns401ProblemDetails`, `GetRooms_WithInvalidToken_Returns401` | Without a token, or with a malformed one, the API returns 401 ProblemDetails. |
 | `Login_ValidCredentials_ReturnsTokenThatGrantsAccess` | Login (email in any letter case) returns a token with a one-hour expiry that opens `GET /api/rooms`. |
@@ -315,12 +339,18 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `Register_NewUser_Returns201AndUserCanLogIn` | Register returns 201 with `Location`, normalizes the email, trims the display name, assigns the `User` role, and the new user can log in. |
 | `Register_EmailAlreadyRegisteredInAnyCase_Returns409` | Registering an existing email in another letter case returns 409. |
 | `Register_InvalidInput_Returns400ValidationProblemDetails` | Invalid email, short password and blank display name return 400 with the right error key. |
-| `CancelBooking_ByAnotherUser_Returns403AndKeepsBooking` | Bob cannot cancel Alice's booking: 403 ProblemDetails, and the booking stays active. |
+| `CancelBooking_ByAnotherUser_Returns403AndKeepsBooking` | Bob cannot cancel Alice's booking: 403 ProblemDetails, and the booking stays confirmed. |
 | `GetBooking_ByAnotherUser_Returns404` | Bob gets 404 ProblemDetails for Alice's booking by id. |
 | `Admin_CanViewAndCancelAnotherUsersBooking` | An admin can view and cancel Alice's booking. |
 | `RoomSchedule_ShowsEveryonesBookingsWithIsMineAndNoOwnerData` | Bob sees Alice's booking in the schedule with `isMine: false` and his own with `isMine: true`; the response has no emails or owner fields. |
 | `CreateBooking_OwnerIdInBody_IsIgnored` | An `ownerId` in the request body does not change the owner: the booking belongs to the caller. |
 | `GetMine_ReturnsOnlyOwnBookingsUpcomingFirstThenPastLatestFirst` | `GET /api/bookings/mine` returns only the caller's bookings, upcoming by start, then past from the latest. |
+| `GetRooms_ShowsPriceOfPaidRoomsOnly` | Only the seeded paid room has `isPaid: true` and a price; free rooms have `pricePerHourEur: null`. |
+| `CreateBooking_FreeRoom_IsConfirmedWithoutPaymentDeadline` | A booking of a free room is `Confirmed` with no `paymentDueAtUtc`. |
+| `CreateBooking_PaidRoom_IsPendingPaymentAndHoldsTheSlot` | A booking of a paid room is `PendingPayment` due 15 minutes after creation, shows in the schedule with its status, and an overlapping booking returns 409. |
+| `CreateBooking_AfterPaymentDeadline_ExpiresStalePendingBookingAndTakesTheSlot` | After the payment deadline, another user can book the same slot without waiting for the sweep, and the stale booking becomes `Expired`. |
+| `ExpirySweep_ExpiresOnlyBookingsWhosePaymentIsOverdue` | The sweep expires an overdue pending booking and leaves one that is not due yet; the expired booking leaves the schedule. |
+| `CancelBooking_PendingPayment_FreesSlot_ExpiredBooking_Returns409` | A pending booking can be cancelled and its slot booked again; cancelling an expired booking returns 409. |
 
 ### Run the tests
 
