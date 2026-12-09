@@ -1,0 +1,54 @@
+<h1 class="h3 mb-4">Log in</h1>
+
+<form novalidate class="col-md-6 col-lg-4" aria-label="Log in" (submit)="login($event)">
+  <div class="mb-3">
+    <label for="login-email" class="form-label">Email</label>
+    <input
+      id="login-email"
+      type="email"
+      class="form-control"
+      autocomplete="username"
+      aria-describedby="login-email-errors"
+      [formField]="loginForm.email"
+      [class.is-invalid]="showErrors(loginForm.email)"
+      [attr.aria-invalid]="showErrors(loginForm.email)"
+    />
+    <div id="login-email-errors" class="invalid-feedback">
+      @for (error of loginForm.email().errors(); track $index) {
+        <div>{{ error.message }}</div>
+      }
+    </div>
+  </div>
+
+  <div class="mb-3">
+    <label for="login-password" class="form-label">Password</label>
+    <input
+      id="login-password"
+      type="password"
+      class="form-control"
+      autocomplete="current-password"
+      aria-describedby="login-password-errors"
+      [formField]="loginForm.password"
+      [class.is-invalid]="showErrors(loginForm.password)"
+      [attr.aria-invalid]="showErrors(loginForm.password)"
+    />
+    <div id="login-password-errors" class="invalid-feedback">
+      @for (error of loginForm.password().errors(); track $index) {
+        <div>{{ error.message }}</div>
+      }
+    </div>
+  </div>
+
+  <button type="submit" class="btn btn-primary" [disabled]="submitDisabled()">
+    @if (loginForm().submitting()) {
+      <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+    }
+    Log in
+  </button>
+
+  <div aria-live="polite">
+    @if (error(); as message) {
+      <div class="alert alert-danger mt-3 mb-0" role="alert">Could not log in. {{ message }}</div>
+    }
+  </div>
+</form>
