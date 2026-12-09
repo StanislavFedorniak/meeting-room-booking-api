@@ -66,6 +66,25 @@ public sealed class BookingsTests : IAsyncLifetime
         Assert.Contains(expectedErrorKey, problem.Errors.Keys);
     }
 
+    [Theory]
+    [InlineData("2026-11-30T23:00:00Z", "2026-12-01T00:30:00Z", "start")]
+    [InlineData("2026-12-10T10:00:00Z", "2026-12-10T10:10:00Z", "end")]
+    [InlineData("2026-12-10T08:00:00Z", "2026-12-10T17:00:00Z", "end")]
+    [InlineData("2027-03-02T10:00:00Z", "2027-03-02T11:00:00Z", "start")]
+    public async Task CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails(
+        string start, string end, string expectedErrorKey)
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await PostBookingAsync(client, "Planning", start, end);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(problem);
+        Assert.Contains(expectedErrorKey, problem.Errors.Keys);
+    }
+
     private static Task<HttpResponseMessage> PostBookingAsync(HttpClient client, string title, string start, string end) =>
         client.PostAsJsonAsync(
             "/api/bookings",

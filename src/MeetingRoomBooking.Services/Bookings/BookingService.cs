@@ -1,6 +1,7 @@
 using MeetingRoomBooking.Core.Entities;
 using MeetingRoomBooking.Core.Exceptions;
 using MeetingRoomBooking.Core.Repositories;
+using Microsoft.Extensions.Options;
 
 namespace MeetingRoomBooking.Services.Bookings;
 
@@ -9,12 +10,18 @@ internal sealed class BookingService : IBookingService
     private readonly IBookingRepository _bookingRepository;
     private readonly IRoomRepository _roomRepository;
     private readonly TimeProvider _timeProvider;
+    private readonly BookingOptions _options;
 
-    public BookingService(IBookingRepository bookingRepository, IRoomRepository roomRepository, TimeProvider timeProvider)
+    public BookingService(
+        IBookingRepository bookingRepository,
+        IRoomRepository roomRepository,
+        TimeProvider timeProvider,
+        IOptions<BookingOptions> options)
     {
         _bookingRepository = bookingRepository;
         _roomRepository = roomRepository;
         _timeProvider = timeProvider;
+        _options = options.Value;
     }
 
     public async Task<Booking> GetByIdAsync(int id, CancellationToken cancellationToken) =>
@@ -27,6 +34,9 @@ internal sealed class BookingService : IBookingService
         {
             throw new DomainValidationException("end", "End must be after start.");
         }
+
+        var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+        EnsureWithinTimeLimits(input.StartUtc, input.EndUtc, nowUtc);
 
         await EnsureRoomExistsAsync(input.RoomId, cancellationToken);
 
@@ -41,7 +51,7 @@ internal sealed class BookingService : IBookingService
             input.Title.Trim(),
             input.StartUtc,
             input.EndUtc,
-            _timeProvider.GetUtcNow().UtcDateTime);
+            nowUtc);
 
         await _bookingRepository.AddAsync(booking, cancellationToken);
 
@@ -73,6 +83,29 @@ internal sealed class BookingService : IBookingService
         await _bookingRepository.UpdateAsync(booking, cancellationToken);
 
         return booking;
+    }
+
+    private void EnsureWithinTimeLimits(DateTime startUtc, DateTime endUtc, DateTime nowUtc)
+    {
+        if (startUtc < nowUtc)
+        {
+            throw new DomainValidationException("start", "Start must not be in the past.");
+        }
+
+        if (startUtc > nowUtc + _options.BookingHorizon)
+        {
+            throw new DomainValidationException(
+                "start", $"Start must be within {_options.BookingHorizon.TotalDays:0.##} days from now.");
+        }
+
+        var duration = endUtc - startUtc;
+        if (duration < _options.MinDuration || duration > _options.MaxDuration)
+        {
+            throw new DomainValidationException(
+                "end",
+                $"Duration must be between {_options.MinDuration.TotalMinutes:0.##} minutes " +
+                $"and {_options.MaxDuration.TotalHours:0.##} hours.");
+        }
     }
 
     private async Task EnsureRoomExistsAsync(int roomId, CancellationToken cancellationToken)
