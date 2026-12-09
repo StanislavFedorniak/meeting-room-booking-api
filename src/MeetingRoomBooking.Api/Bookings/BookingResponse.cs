@@ -15,6 +15,7 @@ public sealed record BookingResponse
         DateTime createdAtUtc,
         DateTime? cancelledAtUtc,
         DateTime? paymentDueAtUtc,
+        BookingChargeResponse? charge,
         bool isMine)
     {
         Id = id;
@@ -26,6 +27,7 @@ public sealed record BookingResponse
         CreatedAtUtc = createdAtUtc;
         CancelledAtUtc = cancelledAtUtc;
         PaymentDueAtUtc = paymentDueAtUtc;
+        Charge = charge;
         IsMine = isMine;
     }
 
@@ -48,6 +50,9 @@ public sealed record BookingResponse
     /// <summary>When payment must be completed by; set only while the booking is pending payment.</summary>
     public DateTime? PaymentDueAtUtc { get; }
 
+    /// <summary>Price and converted amount of a paid booking; <c>null</c> for a free one.</summary>
+    public BookingChargeResponse? Charge { get; }
+
     /// <summary>Whether the current user owns the booking; the owner's identity is never exposed.</summary>
     public bool IsMine { get; }
 
@@ -61,5 +66,6 @@ public sealed record BookingResponse
         booking.CreatedAtUtc,
         booking.CancelledAtUtc,
         booking.Status == BookingStatus.PendingPayment ? booking.PaymentDueAtUtc : null,
+        booking.Charge is { } charge ? BookingChargeResponse.FromCharge(charge) : null,
         booking.OwnerId == currentUserId);
 }

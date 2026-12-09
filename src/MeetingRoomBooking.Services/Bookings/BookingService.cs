@@ -1,7 +1,10 @@
+using System.Globalization;
+using MeetingRoomBooking.Core;
 using MeetingRoomBooking.Core.Entities;
 using MeetingRoomBooking.Core.Exceptions;
 using MeetingRoomBooking.Core.Repositories;
 using MeetingRoomBooking.Services.Payments;
+using MeetingRoomBooking.Services.Pricing;
 using Microsoft.Extensions.Options;
 
 namespace MeetingRoomBooking.Services.Bookings;
@@ -11,6 +14,7 @@ internal sealed class BookingService : IBookingService
     private readonly IBookingRepository _bookingRepository;
     private readonly IRoomRepository _roomRepository;
     private readonly IBookingExpiryService _expiryService;
+    private readonly ICurrencyConverter _currencyConverter;
     private readonly TimeProvider _timeProvider;
     private readonly BookingOptions _options;
     private readonly PaymentOptions _paymentOptions;
@@ -19,6 +23,7 @@ internal sealed class BookingService : IBookingService
         IBookingRepository bookingRepository,
         IRoomRepository roomRepository,
         IBookingExpiryService expiryService,
+        ICurrencyConverter currencyConverter,
         TimeProvider timeProvider,
         IOptions<BookingOptions> options,
         IOptions<PaymentOptions> paymentOptions)
@@ -26,6 +31,7 @@ internal sealed class BookingService : IBookingService
         _bookingRepository = bookingRepository;
         _roomRepository = roomRepository;
         _expiryService = expiryService;
+        _currencyConverter = currencyConverter;
         _timeProvider = timeProvider;
         _options = options.Value;
         _paymentOptions = paymentOptions.Value;
@@ -62,6 +68,8 @@ internal sealed class BookingService : IBookingService
             throw ConflictException.BookingOverlap();
         }
 
+        var charge = await GetChargeAsync(room, input, cancellationToken);
+
         var booking = new Booking(
             room.Id,
             actor.UserId,
@@ -69,7 +77,8 @@ internal sealed class BookingService : IBookingService
             input.StartUtc,
             input.EndUtc,
             nowUtc,
-            room.IsPaid ? nowUtc + _paymentOptions.PendingTimeout : null);
+            charge,
+            charge is null ? null : nowUtc + _paymentOptions.PendingTimeout);
 
         await _bookingRepository.AddAsync(booking, cancellationToken);
 
@@ -113,6 +122,43 @@ internal sealed class BookingService : IBookingService
     private static NotFoundException BookingNotFound(int id) => new($"Booking {id} was not found.");
 
     private static NotFoundException RoomNotFound(int id) => new($"Room {id} was not found.");
+
+    /// <summary>
+    /// For a paid room, converts the entered amount to EUR and checks that it covers the price of the booking.
+    /// </summary>
+    private async Task<BookingCharge?> GetChargeAsync(
+        Room room, CreateBookingInput input, CancellationToken cancellationToken)
+    {
+        if (room.PricePerHourEur is not { } pricePerHourEur)
+        {
+            if (input.Amount is not null || input.Currency is not null)
+            {
+                throw new DomainValidationException("amount", "A free room needs no amount or currency.");
+            }
+
+            return null;
+        }
+
+        if (input.Amount is not { } amount || input.Currency is not { } currency)
+        {
+            throw new DomainValidationException("amount", "A paid room needs an amount and a currency.");
+        }
+
+        var hours = (decimal)(input.EndUtc - input.StartUtc).Ticks / TimeSpan.TicksPerHour;
+        var priceEur = Money.Round(pricePerHourEur * hours);
+
+        var converted = await _currencyConverter.ConvertToEurAsync(amount, currency, cancellationToken);
+        if (converted.AmountEur < priceEur)
+        {
+            throw new DomainValidationException(
+                "amount",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The amount is {converted.AmountEur:0.00} EUR but the booking costs {priceEur:0.00} EUR."));
+        }
+
+        return new BookingCharge(priceEur, amount, currency, converted.AmountEur, converted.Rate, converted.RateDate);
+    }
 
     private void EnsureWithinTimeLimits(DateTime startUtc, DateTime endUtc, DateTime nowUtc)
     {

@@ -43,6 +43,7 @@ public sealed class BookingsController : ControllerBase
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable, "application/problem+json")]
     public async Task<ActionResult<BookingResponse>> Create(
         CreateBookingRequest request, CancellationToken cancellationToken)
     {
@@ -50,7 +51,9 @@ public sealed class BookingsController : ControllerBase
             request.RoomId!.Value,
             request.Title!,
             request.Start!.Value.UtcDateTime,
-            request.End!.Value.UtcDateTime);
+            request.End!.Value.UtcDateTime,
+            request.Amount,
+            request.Currency);
 
         var actor = User.GetActor();
         var booking = await _bookingService.CreateAsync(input, actor, cancellationToken);

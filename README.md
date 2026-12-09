@@ -23,6 +23,7 @@ Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200
 - .NET 10, ASP.NET Core Web API with controllers
 - PostgreSQL 18, EF Core 10 with Npgsql; migrations and seed data in code
 - OpenAPI document from `Microsoft.AspNetCore.OpenApi`, browsed with Swagger UI
+- Exchange rates from [Frankfurter](https://frankfurter.dev/) through a typed `HttpClient` with `Microsoft.Extensions.Http.Resilience` (timeouts, retries, circuit breaker)
 - xUnit v3, `WebApplicationFactory`, Testcontainers for PostgreSQL
 - Docker Compose, GitHub Actions (build, format check, tests)
 - Optional client: Angular 22, Bootstrap 5.3
@@ -33,10 +34,10 @@ Layers; dependencies point inward, so the booking rules do not know about EF Cor
 
 | Project | Responsibility | References |
 |---|---|---|
-| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`, `User`), enums, domain exceptions, repository interfaces, ports for external services (`IPasswordHasher`) | nothing |
-| `MeetingRoomBooking.Services` | Booking, authentication and user rules (`IRoomService`, `IBookingService`, `IAuthService`, `IUserService`) | Core |
+| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`, `User`), enums, domain exceptions, repository interfaces, ports for external services (`IPasswordHasher`, `IExchangeRateProvider`) | nothing |
+| `MeetingRoomBooking.Services` | Booking, pricing, authentication and user rules (`IRoomService`, `IBookingService`, `ICurrencyConverter`, `IAuthService`, `IUserService`) | Core |
 | `MeetingRoomBooking.Data` | `BookingDbContext`, entity configurations, migrations, seed data, repository implementations | Core, EF Core |
-| `MeetingRoomBooking.Integrations` | Adapters for the Core ports: password hashing with ASP.NET Core Identity's `PasswordHasher<T>` | Core |
+| `MeetingRoomBooking.Integrations` | Adapters for the Core ports: password hashing with ASP.NET Core Identity's `PasswordHasher<T>`, exchange rates from Frankfurter | Core |
 | `MeetingRoomBooking.Api` | Controllers, request/response DTOs, mapping, ProblemDetails, JWT issuing and authentication setup, DI composition, OpenAPI | Services; Data and Integrations only for DI registration |
 
 Controllers validate request DTOs and map them to service inputs; services apply the booking rules through repository interfaces; repositories in Data talk to PostgreSQL. Domain exceptions become ProblemDetails responses in one `IExceptionHandler`.
@@ -137,7 +138,7 @@ All times are in UTC. Request times must be ISO 8601 with an explicit offset or 
 | `GET` | `/api/rooms/{roomId}/bookings?date=YYYY-MM-DD` | Confirmed and pending-payment bookings of a room that overlap the UTC day, ordered by start | 200 | 400, 404 |
 | `GET` | `/api/bookings/mine` | The current user's bookings in any status, upcoming first | 200 | — |
 | `GET` | `/api/bookings/{id}` | Get your own booking (any booking for an admin), including a cancelled one | 200 | 404 |
-| `POST` | `/api/bookings` | Create a booking owned by the current user | 201 + `Location` | 400, 404, 409 |
+| `POST` | `/api/bookings` | Create a booking owned by the current user | 201 + `Location` | 400, 404, 409, 503 |
 | `POST` | `/api/bookings/{id}/cancel` | Cancel your own booking (any booking for an admin) | 200 | 403, 404, 409 |
 
 ### Log in
@@ -200,7 +201,7 @@ Content-Type: application/json
 }
 ```
 
-All fields are required; `title` is trimmed, not blank, at most 200 characters. The owner is always the user from the token; an `ownerId` in the body is ignored. Response `201 Created` with `Location: /api/bookings/1`:
+`roomId`, `title`, `start` and `end` are required; `title` is trimmed, not blank, at most 200 characters. The owner is always the user from the token; an `ownerId` in the body is ignored. Response `201 Created` with `Location: /api/bookings/1`:
 
 ```json
 {
@@ -213,11 +214,43 @@ All fields are required; `title` is trimmed, not blank, at most 200 characters. 
   "createdAtUtc": "2026-12-08T13:47:09.680157Z",
   "cancelledAtUtc": null,
   "paymentDueAtUtc": null,
+  "charge": null,
   "isMine": true
 }
 ```
 
 A booking of a free room is `Confirmed` at once. A booking of a paid room is created as `PendingPayment` with `paymentDueAtUtc` (creation time + `Payments:PendingTimeout`); `paymentDueAtUtc` is set only while the booking is pending. See [Booking lifecycle](#booking-lifecycle).
+
+A paid room also needs `amount` and `currency`: the amount the user pays, in any supported currency. Converted to EUR, it must cover the price (see [Currency conversion](#currency-conversion)):
+
+```http
+POST /api/bookings
+Content-Type: application/json
+
+{
+  "roomId": 4,
+  "title": "Client workshop",
+  "start": "2026-12-12T10:00:00Z",
+  "end": "2026-12-12T11:00:00Z",
+  "amount": 1300,
+  "currency": "UAH"
+}
+```
+
+The response has `status: "PendingPayment"` and a `charge`:
+
+```json
+"charge": {
+  "priceEur": 25.00,
+  "amount": 1300,
+  "currency": "UAH",
+  "amountEur": 26.55,
+  "exchangeRate": 0.020424,
+  "exchangeRateDate": "2026-12-09"
+}
+```
+
+`amount` is from 0.01 to 1,000,000,000 with at most 2 decimals; `currency` is an ISO 4217 code in upper case. For a free room both must be left out (400 otherwise); for a paid room both are required.
 
 `isMine` tells whether the current user owns the booking. Booking responses never carry the owner's id, name or email.
 
@@ -298,9 +331,29 @@ Allowed transitions: `PendingPayment → Confirmed | PaymentFailed | Expired | C
 
 The migration that introduced this lifecycle renamed the Day 1 `Active` status to `Confirmed`.
 
+## Currency conversion
+
+Room prices are in EUR. **Assumption:** for a paid room the user enters the amount they pay, in a currency of their choice; the API converts it to EUR and accepts the booking only when it covers the price.
+
+1. Price: `priceEur = pricePerHourEur × duration in hours`, rounded to 2 decimals (1 hour in Sirius = 25.00 EUR).
+2. Rate: EUR needs no external call (rate `1`, today's UTC date). Any other currency goes to the exchange-rate provider, which returns how many EUR one unit is worth and the date of that rate.
+3. Conversion: `amountEur = amount × exchangeRate`, rounded to 2 decimals with banker's rounding (`MidpointRounding.ToEven`). This is the only rounding rule for money and lives in one place (`Money.Round` in Core).
+4. `amountEur < priceEur` → 400 (key `amount`) with both amounts in the message.
+
+The booking stores `priceEur`, the original `amount` and `currency`, `amountEur`, `exchangeRate` and `exchangeRateDate`, so the conversion can be reproduced from the stored values. Money columns are `numeric` with fixed precision; the rate is `numeric(20,12)` so that small rates (for example IDR → EUR) are stored without rounding.
+
+**Provider.** The booking service depends on the `IExchangeRateProvider` port; the Frankfurter adapter in Integrations calls `GET https://api.frankfurter.dev/v2/rate/{currency}/EUR`. API v2 is used because v1 has only the ~30 ECB currencies and no UAH. A currency the provider does not know (404/422) → 400 (key `currency`). A timeout, 5xx or malformed response, after the resilience handler's retries, → 503 ProblemDetails, and no booking is created. Provider details are only logged, never returned.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ExchangeRates:BaseUrl` | `https://api.frankfurter.dev/` | Base URL of the Frankfurter API |
+| `ExchangeRates:Timeout` | `00:00:05` | Timeout of one attempt; the whole call, retries included, is limited to 3× this value |
+
+Known limitations: rates are not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published rate (on weekends and holidays it may be a few days old, see `exchangeRateDate`); an amount above the price is accepted as is (no change is returned); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
+
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, a status change not allowed in the current status (for example cancelling an expired booking), changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, a status change not allowed in the current status (for example cancelling an expired booking), changed by a concurrent request or email already registered, 503 exchange-rate provider unavailable, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
 
 ```json
 {
@@ -320,7 +373,7 @@ Other errors carry a `detail` message, for example `"The room is already booked 
 
 ## Tests
 
-Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock. The background expiry worker is set to a one-day interval so it never runs during a test; expiry tests run the same sweep directly.
+Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock. The background expiry worker is set to a one-day interval so it never runs during a test; expiry tests run the same sweep directly. `IExchangeRateProvider` is replaced with a fake whose rates and availability each test sets, so the tests never call Frankfurter.
 
 | Test | What it checks |
 |---|---|
@@ -351,6 +404,14 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `CreateBooking_AfterPaymentDeadline_ExpiresStalePendingBookingAndTakesTheSlot` | After the payment deadline, another user can book the same slot without waiting for the sweep, and the stale booking becomes `Expired`. |
 | `ExpirySweep_ExpiresOnlyBookingsWhosePaymentIsOverdue` | The sweep expires an overdue pending booking and leaves one that is not due yet; the expired booking leaves the schedule. |
 | `CancelBooking_PendingPayment_FreesSlot_ExpiredBooking_Returns409` | A pending booking can be cancelled and its slot booked again; cancelling an expired booking returns 409. |
+| `CreateBooking_ForeignCurrency_StoresOriginalAmountRateAndEurAmount` | USD 30 at 0.85 and UAH 1250 at 0.020424 are stored with the price, original amount, currency, rate, rate date and EUR amount (25.50 and 25.53), and `amount × rate` rounds to the stored EUR amount. |
+| `CreateBooking_Eur_UsesRateOneWithoutCallingProvider` | An EUR amount is stored with rate 1 and the provider is not called. |
+| `CreateBooking_AmountBelowPrice_Returns400` | An amount that converts to less than the price returns 400 (`amount`). |
+| `CreateBooking_CurrencyUnknownToProvider_Returns400` | A well-formed currency the provider does not know returns 400 (`currency`). |
+| `CreateBooking_MalformedCurrency_Returns400WithoutCallingProvider` | `usd`, `EURO` and `U1D` return 400 (`currency`) without a provider call. |
+| `CreateBooking_AmountWithMoreThanTwoDecimals_Returns400` | An amount with 3 decimals returns 400 (`amount`). |
+| `CreateBooking_PaidRoomWithoutAmount_OrFreeRoomWithAmount_Returns400` | A paid room without an amount and a free room with one both return 400 (`amount`). |
+| `CreateBooking_ProviderUnavailable_Returns503AndCreatesNoBooking` | When the provider fails, the API returns 503 ProblemDetails and creates no booking. |
 
 ### Run the tests
 

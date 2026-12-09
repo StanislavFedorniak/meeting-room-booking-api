@@ -1,5 +1,6 @@
 using MeetingRoomBooking.Services.Bookings;
 using MeetingRoomBooking.Services.Payments;
+using MeetingRoomBooking.Services.Pricing;
 using MeetingRoomBooking.Services.Rooms;
 using MeetingRoomBooking.Services.Users;
 using Microsoft.Extensions.Configuration;
@@ -28,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IRoomService, RoomService>();
         services.AddScoped<IBookingService, BookingService>();
         services.AddScoped<IBookingExpiryService, BookingExpiryService>();
+        services.AddScoped<ICurrencyConverter, CurrencyConverter>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();
 

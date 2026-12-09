@@ -21,6 +21,13 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
             .HasConversion<string>()
             .HasMaxLength(StatusMaxLength);
 
+        builder.Property(booking => booking.PriceEur).HasPrecision(10, 2);
+        builder.Property(booking => booking.Amount).HasPrecision(14, 2);
+        builder.Property(booking => booking.Currency).HasMaxLength(3).IsFixedLength();
+        builder.Property(booking => booking.AmountEur).HasPrecision(18, 2);
+        builder.Property(booking => booking.ExchangeRate).HasPrecision(20, 12);
+        builder.Ignore(booking => booking.Charge);
+
         builder.Property<uint>("Version").IsRowVersion();
 
         builder.HasOne<Room>()
