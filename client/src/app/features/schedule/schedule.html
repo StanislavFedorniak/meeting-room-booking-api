@@ -14,6 +14,8 @@
     class="d-block mb-4"
     [form]="bookingForm"
     [roomName]="selectedRoomName()"
+    [paid]="selectedRoomIsPaid()"
+    [priceEur]="priceEur()"
     [error]="createError()"
     [success]="createSuccess()"
     (submitted)="createBooking()"
@@ -21,9 +23,9 @@
 }
 
 <div aria-live="polite">
-  @if (cancelResult(); as result) {
+  @if (actionResult(); as result) {
     <div
-      #cancelStatus
+      #actionStatus
       tabindex="-1"
       class="alert"
       [class.alert-danger]="result.isError"
@@ -52,8 +54,9 @@
       <app-booking-table
         [bookings]="bookings.value()"
         [date]="selectedDate()"
-        [cancellingId]="cancellingId()"
+        [busy]="busy()"
         (cancelBooking)="cancelBooking($event)"
+        (simulatePayment)="simulatePayment($event)"
       />
     }
   }

@@ -11,6 +11,8 @@ import { BookingDraft } from '../../booking-draft';
 export class BookingForm {
   readonly form = input.required<FieldTree<BookingDraft>>();
   readonly roomName = input<string>();
+  readonly paid = input(false);
+  readonly priceEur = input<string>();
   readonly error = input<string>();
   readonly success = input<string>();
 

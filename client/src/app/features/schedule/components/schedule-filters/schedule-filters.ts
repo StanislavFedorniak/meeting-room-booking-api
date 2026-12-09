@@ -1,6 +1,7 @@
 import { Component, input, output } from '@angular/core';
 
 import { Room } from '../../../../core/models/room';
+import { formatEur } from '../../../../core/utils/money';
 
 @Component({
   selector: 'app-schedule-filters',
@@ -13,6 +14,11 @@ export class ScheduleFilters {
 
   readonly roomChange = output<number>();
   readonly dateChange = output<string>();
+
+  protected roomLabel(room: Room): string {
+    const price = room.pricePerHourEur === null ? 'free' : `${formatEur(room.pricePerHourEur)}/h`;
+    return `${room.name} (${room.capacity} seats, ${price})`;
+  }
 
   protected selectRoom(value: string): void {
     this.roomChange.emit(Number(value));

@@ -10,7 +10,7 @@
     >
       @for (room of rooms(); track room.id) {
         <option [value]="room.id" [selected]="room.id === roomId()">
-          {{ room.name }} ({{ room.capacity }} seats)
+          {{ roomLabel(room) }}
         </option>
       }
     </select>
