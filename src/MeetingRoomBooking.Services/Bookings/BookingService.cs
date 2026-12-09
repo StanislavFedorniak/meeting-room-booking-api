@@ -76,7 +76,8 @@ internal sealed class BookingService : IBookingService
 
     public async Task<Booking> CancelAsync(int id, CancellationToken cancellationToken)
     {
-        var booking = await GetByIdAsync(id, cancellationToken);
+        var booking = await _bookingRepository.GetForUpdateAsync(id, cancellationToken)
+            ?? throw new NotFoundException($"Booking {id} was not found.");
 
         booking.Cancel(_timeProvider.GetUtcNow().UtcDateTime);
 

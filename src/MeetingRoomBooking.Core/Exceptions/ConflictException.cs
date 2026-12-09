@@ -15,4 +15,7 @@ public sealed class ConflictException : DomainException
 
     public static ConflictException BookingAlreadyStarted() =>
         new("The booking has already started and can no longer be cancelled.");
+
+    public static ConflictException BookingModifiedConcurrently() =>
+        new("The booking was changed by another request. Reload it and try again.");
 }

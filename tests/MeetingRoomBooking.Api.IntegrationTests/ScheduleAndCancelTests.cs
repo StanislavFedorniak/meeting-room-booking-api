@@ -71,6 +71,41 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
         Assert.Equal([rebooked.Id], (await GetScheduleAsync(client, RoomId, "2026-12-10")).Select(b => b.Id));
     }
 
+    [Fact]
+    public async Task CancelBooking_ConcurrentRequests_ExactlyOneSucceeds()
+    {
+        const int requestCount = 10;
+        using var client = _factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        var booking = await CreateBookingAsync(client, RoomId, "Contested", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, requestCount)
+            .Select(_ => client.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct)));
+
+        try
+        {
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.All(
+                responses.Where(response => response.StatusCode != HttpStatusCode.OK),
+                response =>
+                {
+                    Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                    Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+                });
+
+            var stored = await client.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
+            Assert.NotNull(stored);
+            Assert.Equal("Cancelled", stored.Status);
+        }
+        finally
+        {
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+        }
+    }
+
     private static async Task<BookingResponse> CreateBookingAsync(
         HttpClient client, int roomId, string title, string start, string end)
     {

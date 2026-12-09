@@ -20,6 +20,8 @@ internal sealed class BookingConfiguration : IEntityTypeConfiguration<Booking>
             .HasConversion<string>()
             .HasMaxLength(StatusMaxLength);
 
+        builder.Property<uint>("Version").IsRowVersion();
+
         builder.HasOne<Room>()
             .WithMany()
             .HasForeignKey(booking => booking.RoomId)

@@ -7,6 +7,11 @@ public interface IBookingRepository
     Task<Booking?> GetByIdAsync(int id, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Loads a booking that is going to be changed and saved with <see cref="UpdateAsync"/>.
+    /// </summary>
+    Task<Booking?> GetForUpdateAsync(int id, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Whether an active booking of the room overlaps the half-open range [startUtc, endUtc).
     /// </summary>
     Task<bool> HasActiveOverlapAsync(int roomId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken);
@@ -24,7 +29,8 @@ public interface IBookingRepository
     Task AddAsync(Booking booking, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Persists changes of an existing booking.
+    /// Persists changes of a booking loaded with <see cref="GetForUpdateAsync"/>.
     /// </summary>
+    /// <exception cref="Exceptions.ConflictException">The booking was changed by another request since it was loaded.</exception>
     Task UpdateAsync(Booking booking, CancellationToken cancellationToken);
 }

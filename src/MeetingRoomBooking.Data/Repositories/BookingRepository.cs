@@ -21,6 +21,9 @@ internal sealed class BookingRepository : IBookingRepository
             .AsNoTracking()
             .FirstOrDefaultAsync(booking => booking.Id == id, cancellationToken);
 
+    public Task<Booking?> GetForUpdateAsync(int id, CancellationToken cancellationToken) =>
+        _dbContext.Bookings.FirstOrDefaultAsync(booking => booking.Id == id, cancellationToken);
+
     public Task<bool> HasActiveOverlapAsync(
         int roomId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken) =>
         _dbContext.Bookings.AnyAsync(
@@ -60,8 +63,19 @@ internal sealed class BookingRepository : IBookingRepository
 
     public async Task UpdateAsync(Booking booking, CancellationToken cancellationToken)
     {
-        _dbContext.Bookings.Update(booking);
+        if (_dbContext.Entry(booking).State == EntityState.Detached)
+        {
+            throw new InvalidOperationException(
+                $"Booking {booking.Id} must be loaded with {nameof(GetForUpdateAsync)} before it is updated.");
+        }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw ConflictException.BookingModifiedConcurrently();
+        }
     }
 }
