@@ -1,8 +1,19 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { FieldTree, ValidationError, form, submit } from '@angular/forms/signals';
 import { Router } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { finalize, firstValueFrom } from 'rxjs';
 
 import { Booking } from '../../core/models/booking';
 import { BookingsService } from '../../core/services/bookings-service';
@@ -27,6 +38,7 @@ import { ScheduleFilters } from './components/schedule-filters/schedule-filters'
 })
 export class Schedule {
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
   private readonly roomsService = inject(RoomsService);
   private readonly bookingsService = inject(BookingsService);
 
@@ -90,6 +102,40 @@ export class Schedule {
     source: this.selection,
     computation: () => undefined,
   });
+
+  protected readonly cancellingId = signal<number | undefined>(undefined);
+  protected readonly cancelResult = linkedSignal<
+    unknown,
+    { isError: boolean; message: string } | undefined
+  >({
+    source: this.selection,
+    computation: () => undefined,
+  });
+  private readonly cancelStatus = viewChild<ElementRef<HTMLElement>>('cancelStatus');
+
+  protected cancelBooking(booking: Booking): void {
+    this.cancellingId.set(booking.id);
+    this.cancelResult.set(undefined);
+
+    this.bookingsService
+      .cancelBooking(booking.id)
+      .pipe(finalize(() => this.cancellingId.set(undefined)))
+      .subscribe({
+        next: () => {
+          this.bookings.update((bookings) => bookings?.filter((item) => item.id !== booking.id));
+          this.showCancelResult(false, `Booking "${booking.title}" cancelled.`);
+        },
+        error: (error: unknown) =>
+          this.showCancelResult(true, `Could not cancel the booking. ${errorMessage(error)}`),
+      });
+  }
+
+  private showCancelResult(isError: boolean, message: string): void {
+    this.cancelResult.set({ isError, message });
+    afterNextRender(() => this.cancelStatus()?.nativeElement.focus(), {
+      injector: this.injector,
+    });
+  }
 
   protected async createBooking(): Promise<void> {
     const roomId = this.selectedRoomId();

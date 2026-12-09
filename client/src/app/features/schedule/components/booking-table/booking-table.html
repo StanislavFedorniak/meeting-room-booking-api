@@ -7,6 +7,8 @@
       <th scope="col">Start (UTC)</th>
       <th scope="col">End (UTC)</th>
       <th scope="col">Title</th>
+      <th scope="col">Status</th>
+      <th scope="col"><span class="visually-hidden">Actions</span></th>
     </tr>
   </thead>
   <tbody>
@@ -24,7 +26,33 @@
             {{ booking.endUtc | date: 'MMM d, HH:mm' }} local
           </div>
         </td>
-        <td>{{ booking.title }}</td>
+        <td>
+          {{ booking.title }}
+          @if (booking.isMine) {
+            <span class="badge text-bg-primary ms-1">Yours</span>
+          }
+        </td>
+        <td>
+          <span class="badge" [class]="statusBadges[booking.status].style">
+            {{ statusBadges[booking.status].label }}
+          </span>
+        </td>
+        <td class="text-end">
+          @if (booking.isMine) {
+            <button
+              type="button"
+              class="btn btn-outline-danger btn-sm"
+              [attr.aria-label]="'Cancel booking ' + booking.title"
+              [disabled]="cancellingId() !== undefined"
+              (click)="cancelBooking.emit(booking)"
+            >
+              @if (cancellingId() === booking.id) {
+                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+              }
+              Cancel
+            </button>
+          }
+        </td>
       </tr>
     }
   </tbody>

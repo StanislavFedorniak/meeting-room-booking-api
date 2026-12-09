@@ -62,6 +62,35 @@ describe('errorMessage', () => {
     expect(errorMessage(error)).toBe('Not Found Room 42 was not found.');
   });
 
+  it('asks to log in again on 401 without details', () => {
+    const error = new HttpErrorResponse({ status: 401, error: { title: 'Unauthorized' } });
+
+    expect(errorMessage(error)).toBe('Your session has expired. Please log in again.');
+  });
+
+  it('uses the 401 detail for rejected credentials', () => {
+    const error = new HttpErrorResponse({
+      status: 401,
+      error: { title: 'Unauthorized', detail: 'Invalid email or password.' },
+    });
+
+    expect(errorMessage(error)).toBe('Invalid email or password.');
+  });
+
+  it('explains a 403 and keeps its detail', () => {
+    const error = new HttpErrorResponse({
+      status: 403,
+      error: { title: 'Forbidden', detail: 'Only the owner can cancel this booking.' },
+    });
+
+    expect(errorMessage(error)).toBe(
+      'You are not allowed to do this. Only the owner can cancel this booking.',
+    );
+    expect(errorMessage(new HttpErrorResponse({ status: 403 }))).toBe(
+      'You are not allowed to do this.',
+    );
+  });
+
   it('reports an unreachable API', () => {
     expect(errorMessage(new HttpErrorResponse({ status: 0 }))).toContain('not reachable');
   });

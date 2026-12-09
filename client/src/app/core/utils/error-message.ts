@@ -13,7 +13,19 @@ export function errorMessage(error: unknown): string {
   }
 
   const problem = httpError.error as ProblemDetails | null;
-  if (!problem || typeof problem !== 'object' || !problem.title) {
+  const hasProblem = !!problem && typeof problem === 'object';
+
+  if (httpError.status === 401) {
+    return (hasProblem && problem.detail) || 'Your session has expired. Please log in again.';
+  }
+
+  if (httpError.status === 403) {
+    return ['You are not allowed to do this.', hasProblem ? problem.detail : undefined]
+      .filter((text): text is string => !!text)
+      .join(' ');
+  }
+
+  if (!hasProblem || !problem.title) {
     return `Request failed with status ${httpError.status}.`;
   }
 

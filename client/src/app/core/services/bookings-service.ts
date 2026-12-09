@@ -19,4 +19,8 @@ export class BookingsService {
   createBooking(booking: CreateBooking): Observable<Booking> {
     return this.http.post<Booking>(`${this.baseUrl}/api/bookings`, booking);
   }
+
+  cancelBooking(id: number): Observable<Booking> {
+    return this.http.post<Booking>(`${this.baseUrl}/api/bookings/${id}/cancel`, null);
+  }
 }
