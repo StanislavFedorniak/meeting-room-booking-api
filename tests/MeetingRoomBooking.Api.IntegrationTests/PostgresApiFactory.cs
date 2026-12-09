@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using MeetingRoomBooking.Api.Auth;
+using MeetingRoomBooking.Core.Entities;
+using MeetingRoomBooking.Core.Enums;
 using MeetingRoomBooking.Core.Ports;
 using MeetingRoomBooking.Data;
 using MeetingRoomBooking.Data.Seeding;
@@ -47,6 +49,31 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
         return await expiryService.ExpireOverdueAsync(null, cancellationToken);
     }
 
+    /// <summary>
+    /// A notification signed by the mock provider exactly as it would arrive at the notification endpoint.
+    /// </summary>
+    public RawPaymentNotification CreateMockNotification(
+        string reference, PaymentOutcome outcome, decimal amount, string currency)
+    {
+        var simulator = Services.GetRequiredKeyedService<IPaymentSimulator>("mock");
+
+        return simulator.CreateNotification(new PaymentNotification(reference, outcome, amount, currency));
+    }
+
+    /// <summary>
+    /// The stored payment with its received notifications.
+    /// </summary>
+    public async Task<Payment> GetPaymentAsync(string reference, CancellationToken cancellationToken)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
+
+        return await dbContext.Payments
+            .AsNoTracking()
+            .Include(payment => payment.Notifications)
+            .SingleAsync(payment => payment.ProviderReference == reference, cancellationToken);
+    }
+
     public async ValueTask InitializeAsync()
     {
         await _database.StartAsync(TestContext.Current.CancellationToken);
@@ -59,7 +86,7 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     }
 
     /// <summary>
-    /// Deletes all bookings and registered users and resets the clock and exchange rates, so each test starts
+    /// Deletes all payments, bookings and registered users and resets the clock and exchange rates, so each test starts
     /// from the seeded rooms and users at <see cref="DefaultUtcNow"/>.
     /// </summary>
     public async Task ResetAsync(CancellationToken cancellationToken)
@@ -69,6 +96,7 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
 
         await using var scope = Services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
+        await dbContext.Payments.ExecuteDeleteAsync(cancellationToken);
         await dbContext.Bookings.ExecuteDeleteAsync(cancellationToken);
         await dbContext.Users
             .Where(user => !DevelopmentUserSeeder.Emails.Contains(user.Email))

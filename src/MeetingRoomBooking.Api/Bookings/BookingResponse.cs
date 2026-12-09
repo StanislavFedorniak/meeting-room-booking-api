@@ -1,5 +1,6 @@
 using MeetingRoomBooking.Core.Entities;
 using MeetingRoomBooking.Core.Enums;
+using MeetingRoomBooking.Services.Bookings;
 
 namespace MeetingRoomBooking.Api.Bookings;
 
@@ -16,6 +17,7 @@ public sealed record BookingResponse
         DateTime? cancelledAtUtc,
         DateTime? paymentDueAtUtc,
         BookingChargeResponse? charge,
+        BookingPaymentResponse? payment,
         bool isMine)
     {
         Id = id;
@@ -28,6 +30,7 @@ public sealed record BookingResponse
         CancelledAtUtc = cancelledAtUtc;
         PaymentDueAtUtc = paymentDueAtUtc;
         Charge = charge;
+        Payment = payment;
         IsMine = isMine;
     }
 
@@ -53,10 +56,19 @@ public sealed record BookingResponse
     /// <summary>Price and converted amount of a paid booking; <c>null</c> for a free one.</summary>
     public BookingChargeResponse? Charge { get; }
 
+    /// <summary>
+    /// The latest payment of a paid booking; returned only for a single booking of the current user
+    /// (create, get by id), otherwise <c>null</c>.
+    /// </summary>
+    public BookingPaymentResponse? Payment { get; }
+
     /// <summary>Whether the current user owns the booking; the owner's identity is never exposed.</summary>
     public bool IsMine { get; }
 
-    public static BookingResponse FromEntity(Booking booking, int currentUserId) => new(
+    public static BookingResponse FromDetails(BookingDetails details, int currentUserId) =>
+        FromEntity(details.Booking, currentUserId, details.Payment);
+
+    public static BookingResponse FromEntity(Booking booking, int currentUserId, Payment? payment = null) => new(
         booking.Id,
         booking.RoomId,
         booking.Title,
@@ -67,5 +79,6 @@ public sealed record BookingResponse
         booking.CancelledAtUtc,
         booking.Status == BookingStatus.PendingPayment ? booking.PaymentDueAtUtc : null,
         booking.Charge is { } charge ? BookingChargeResponse.FromCharge(charge) : null,
+        payment is null ? null : BookingPaymentResponse.FromEntity(payment),
         booking.OwnerId == currentUserId);
 }

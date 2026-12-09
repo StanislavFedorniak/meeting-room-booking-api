@@ -1,5 +1,6 @@
 using MeetingRoomBooking.Core.Ports;
 using MeetingRoomBooking.Integrations.ExchangeRates;
+using MeetingRoomBooking.Integrations.Payments;
 using MeetingRoomBooking.Integrations.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +29,17 @@ public static class DependencyInjection
                 resilience.TotalRequestTimeout.Timeout = attemptTimeout * 3;
                 resilience.CircuitBreaker.SamplingDuration = attemptTimeout * 2;
             });
+
+        services.AddOptions<MockPaymentOptions>()
+            .Bind(configuration.GetSection(MockPaymentOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<MockPaymentProvider>();
+        services.AddKeyedSingleton<IPaymentProvider>(
+            MockPaymentProvider.ProviderName, (provider, _) => provider.GetRequiredService<MockPaymentProvider>());
+        services.AddKeyedSingleton<IPaymentSimulator>(
+            MockPaymentProvider.ProviderName, (provider, _) => provider.GetRequiredService<MockPaymentProvider>());
 
         return services;
     }

@@ -16,6 +16,8 @@ public class BookingDbContext : DbContext
 
     public DbSet<User> Users => Set<User>();
 
+    public DbSet<Payment> Payments => Set<Payment>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasPostgresExtension("btree_gist");

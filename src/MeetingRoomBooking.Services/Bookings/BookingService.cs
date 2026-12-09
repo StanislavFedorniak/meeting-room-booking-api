@@ -13,8 +13,10 @@ internal sealed class BookingService : IBookingService
 {
     private readonly IBookingRepository _bookingRepository;
     private readonly IRoomRepository _roomRepository;
+    private readonly IPaymentRepository _paymentRepository;
     private readonly IBookingExpiryService _expiryService;
     private readonly ICurrencyConverter _currencyConverter;
+    private readonly IPaymentService _paymentService;
     private readonly TimeProvider _timeProvider;
     private readonly BookingOptions _options;
     private readonly PaymentOptions _paymentOptions;
@@ -22,32 +24,43 @@ internal sealed class BookingService : IBookingService
     public BookingService(
         IBookingRepository bookingRepository,
         IRoomRepository roomRepository,
+        IPaymentRepository paymentRepository,
         IBookingExpiryService expiryService,
         ICurrencyConverter currencyConverter,
+        IPaymentService paymentService,
         TimeProvider timeProvider,
         IOptions<BookingOptions> options,
         IOptions<PaymentOptions> paymentOptions)
     {
         _bookingRepository = bookingRepository;
         _roomRepository = roomRepository;
+        _paymentRepository = paymentRepository;
         _expiryService = expiryService;
         _currencyConverter = currencyConverter;
+        _paymentService = paymentService;
         _timeProvider = timeProvider;
         _options = options.Value;
         _paymentOptions = paymentOptions.Value;
     }
 
-    public async Task<Booking> GetByIdAsync(int id, Actor actor, CancellationToken cancellationToken)
+    public async Task<BookingDetails> GetByIdAsync(int id, Actor actor, CancellationToken cancellationToken)
     {
         var booking = await _bookingRepository.GetByIdAsync(id, cancellationToken);
+        if (booking is null || !actor.CanManage(booking))
+        {
+            throw BookingNotFound(id);
+        }
 
-        return booking is not null && actor.CanManage(booking) ? booking : throw BookingNotFound(id);
+        var payment = await _paymentRepository.GetLatestForBookingAsync(id, cancellationToken);
+
+        return new BookingDetails(booking, payment);
     }
 
     public Task<IReadOnlyList<Booking>> GetMineAsync(Actor actor, CancellationToken cancellationToken) =>
         _bookingRepository.GetByOwnerAsync(actor.UserId, _timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
 
-    public async Task<Booking> CreateAsync(CreateBookingInput input, Actor actor, CancellationToken cancellationToken)
+    public async Task<BookingDetails> CreateAsync(
+        CreateBookingInput input, Actor actor, CancellationToken cancellationToken)
     {
         if (input.EndUtc <= input.StartUtc)
         {
@@ -82,7 +95,9 @@ internal sealed class BookingService : IBookingService
 
         await _bookingRepository.AddAsync(booking, cancellationToken);
 
-        return booking;
+        var payment = charge is null ? null : await _paymentService.StartAsync(booking, cancellationToken);
+
+        return new BookingDetails(booking, payment);
     }
 
     public async Task<IReadOnlyList<Booking>> GetRoomScheduleAsync(

@@ -24,6 +24,7 @@ Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200
 - PostgreSQL 18, EF Core 10 with Npgsql; migrations and seed data in code
 - OpenAPI document from `Microsoft.AspNetCore.OpenApi`, browsed with Swagger UI
 - Exchange rates from [Frankfurter](https://frankfurter.dev/) through a typed `HttpClient` with `Microsoft.Extensions.Http.Resilience` (timeouts, retries, circuit breaker)
+- Payments through a provider abstraction; a mock provider with HMAC-signed notifications for local runs and tests
 - xUnit v3, `WebApplicationFactory`, Testcontainers for PostgreSQL
 - Docker Compose, GitHub Actions (build, format check, tests)
 - Optional client: Angular 22, Bootstrap 5.3
@@ -34,10 +35,10 @@ Layers; dependencies point inward, so the booking rules do not know about EF Cor
 
 | Project | Responsibility | References |
 |---|---|---|
-| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`, `User`), enums, domain exceptions, repository interfaces, ports for external services (`IPasswordHasher`, `IExchangeRateProvider`) | nothing |
-| `MeetingRoomBooking.Services` | Booking, pricing, authentication and user rules (`IRoomService`, `IBookingService`, `ICurrencyConverter`, `IAuthService`, `IUserService`) | Core |
+| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`, `User`, `Payment`), enums, domain exceptions, repository interfaces, ports for external services (`IPasswordHasher`, `IExchangeRateProvider`, `IPaymentProvider`) | nothing |
+| `MeetingRoomBooking.Services` | Booking, pricing, payment, authentication and user rules (`IRoomService`, `IBookingService`, `ICurrencyConverter`, `IPaymentService`, `IAuthService`, `IUserService`) | Core |
 | `MeetingRoomBooking.Data` | `BookingDbContext`, entity configurations, migrations, seed data, repository implementations | Core, EF Core |
-| `MeetingRoomBooking.Integrations` | Adapters for the Core ports: password hashing with ASP.NET Core Identity's `PasswordHasher<T>`, exchange rates from Frankfurter | Core |
+| `MeetingRoomBooking.Integrations` | Adapters for the Core ports: password hashing with ASP.NET Core Identity's `PasswordHasher<T>`, exchange rates from Frankfurter, the mock payment provider | Core |
 | `MeetingRoomBooking.Api` | Controllers, request/response DTOs, mapping, ProblemDetails, JWT issuing and authentication setup, DI composition, OpenAPI | Services; Data and Integrations only for DI registration |
 
 Controllers validate request DTOs and map them to service inputs; services apply the booking rules through repository interfaces; repositories in Data talk to PostgreSQL. Domain exceptions become ProblemDetails responses in one `IExceptionHandler`.
@@ -93,7 +94,7 @@ The client does not log in yet, so with authentication enabled the API answers i
 
 ## Authentication
 
-Every endpoint except login and register requires a JWT access token: `Authorization: Bearer <token>`. Without a valid token the API returns 401 ProblemDetails. The API issues the tokens itself; there is no external identity provider.
+Every endpoint except login, register and payment provider notifications requires a JWT access token: `Authorization: Bearer <token>`. Without a valid token the API returns 401 ProblemDetails. The API issues the tokens itself; there is no external identity provider.
 
 1. `POST /api/auth/login` with email and password returns `accessToken` and `expiresAtUtc`.
 2. Send the token in the `Authorization` header. In Swagger UI, click **Authorize** and paste the token.
@@ -127,7 +128,7 @@ Known limitations: no refresh tokens (log in again after expiry), no logout or t
 
 ## API reference
 
-All times are in UTC. Request times must be ISO 8601 with an explicit offset or `Z`. Every endpoint except login and register also returns 401 without a valid token.
+All times are in UTC. Request times must be ISO 8601 with an explicit offset or `Z`. Every endpoint except login, register and payment notifications also returns 401 without a valid token.
 
 | Method | Route | Description | Success | Errors |
 |---|---|---|---|---|
@@ -140,6 +141,8 @@ All times are in UTC. Request times must be ISO 8601 with an explicit offset or 
 | `GET` | `/api/bookings/{id}` | Get your own booking (any booking for an admin), including a cancelled one | 200 | 404 |
 | `POST` | `/api/bookings` | Create a booking owned by the current user | 201 + `Location` | 400, 404, 409, 503 |
 | `POST` | `/api/bookings/{id}/cancel` | Cancel your own booking (any booking for an admin) | 200 | 403, 404, 409 |
+| `POST` | `/api/payments/{provider}/notifications` | Payment notification from the provider (anonymous, signed) | 200 | 400, 404, 409 |
+| `POST` | `/api/payments/{provider}/{reference}/simulate` | Development only: make the mock provider send a signed notification for your payment | 200 | 400, 404, 409 |
 
 ### Log in
 
@@ -215,6 +218,7 @@ Content-Type: application/json
   "cancelledAtUtc": null,
   "paymentDueAtUtc": null,
   "charge": null,
+  "payment": null,
   "isMine": true
 }
 ```
@@ -249,6 +253,20 @@ The response has `status: "PendingPayment"` and a `charge`:
   "exchangeRateDate": "2026-12-09"
 }
 ```
+
+and the `payment` started with the active provider (see [Payments](#payments)):
+
+```json
+"payment": {
+  "provider": "mock",
+  "reference": "mock_318c4cd524f84d9e903559957038942a",
+  "status": "Pending",
+  "checkoutUrl": "https://payments.mock.local/checkout/mock_318c4cd524f84d9e903559957038942a",
+  "completedAtUtc": null
+}
+```
+
+`payment` is returned by create and `GET /api/bookings/{id}` (the latest payment of the booking); it is `null` for a free booking and in schedule and "mine" lists.
 
 `amount` is from 0.01 to 1,000,000,000 with at most 2 decimals; `currency` is an ISO 4217 code in upper case. For a free room both must be left out (400 otherwise); for a paid room both are required.
 
@@ -325,7 +343,7 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 | `PaymentFailed` | The payment failed | no |
 | `Expired` | Not paid before `paymentDueAtUtc` | no |
 
-Allowed transitions: `PendingPayment → Confirmed | PaymentFailed | Expired | Cancelled` and `Confirmed → Cancelled`. Any other change returns 409. The payment itself (provider, notifications) is not implemented yet, so for now a pending booking leaves `PendingPayment` only by expiry or cancel.
+Allowed transitions: `PendingPayment → Confirmed | PaymentFailed | Expired | Cancelled` and `Confirmed → Cancelled`. Any other change returns 409. A pending booking is confirmed or failed only by a payment notification (see [Payments](#payments)).
 
 **Expiry.** A background service expires overdue pending bookings every `Bookings:ExpirySweepInterval`. The exclusion constraint cannot compare with the current time, so creating a booking also first expires the overdue pending bookings of the same room: a stale pending booking never blocks a new one. Known limitation: between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to one interval.
 
@@ -351,9 +369,63 @@ The booking stores `priceEur`, the original `amount` and `currency`, `amountEur`
 
 Known limitations: rates are not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published rate (on weekends and holidays it may be a few days old, see `exchangeRateDate`); an amount above the price is accepted as is (no change is returned); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
 
+## Payments
+
+Creating a booking of a paid room starts a payment with the active provider for the entered `amount` in its original `currency` (the EUR amount is stored alongside). The booking stays `PendingPayment` until the provider reports the result in a notification.
+
+**Provider abstraction.** Booking and payment services depend only on the `IPaymentProvider` port in Core: start a payment (returns a provider reference and a checkout URL) and verify a notification into a provider-independent result (`Succeeded` / `Failed`, reference, amount, currency). Providers are registered as keyed services; `Payments:Provider` selects the one new payments use. Notifications are routed by the `{provider}` segment, so payments started with a previous provider still complete after switching. Adding a provider means adding an adapter in Integrations and changing configuration; booking logic does not change.
+
+**Mock provider** (`mock`, the only one for now). It has no real checkout: `checkoutUrl` is a placeholder. A notification is JSON signed with HMAC-SHA256 of the raw body, hex in the `X-Mock-Signature` header:
+
+```http
+POST /api/payments/mock/notifications
+Content-Type: application/json
+X-Mock-Signature: 5d41c3…
+
+{"reference":"mock_318c…","status":"succeeded","amount":25,"currency":"EUR"}
+```
+
+In `Development` the owner (or an admin) can make the mock provider send such a signed notification, which goes through exactly the same processing as one from outside; the client and the tests use this:
+
+```http
+POST /api/payments/mock/mock_318c…/simulate
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "outcome": "Succeeded" }
+```
+
+It returns the booking afterwards. Outside `Development` it returns 404.
+
+**Processing a notification:**
+
+| Notification | Payment | Booking |
+|---|---|---|
+| Missing or invalid signature, malformed body | — (400, nothing is stored) | — |
+| Unknown provider or reference | — (404) | — |
+| Success, booking pending and not overdue, same amount and currency | `Succeeded` | `Confirmed` |
+| Failure | `Failed` | `PaymentFailed` (frees the slot) |
+| Success for a different amount or currency | `RefundRequired` | `PaymentFailed` |
+| Success after `paymentDueAtUtc`, or for a cancelled/expired booking | `RefundRequired` | `Expired` (if it was still pending) or unchanged |
+| Any notification for a payment that is no longer `Pending` (repeat) | unchanged | unchanged |
+
+**Idempotency.** `(Provider, ProviderReference)` is unique, and only a `Pending` payment changes, so replaying any notification any number of times gives the same final state and returns 200. Every verified notification is recorded in `PaymentNotifications` (outcome, amount, received time, whether it was applied). The payment and booking changes are saved in one transaction, guarded by `xmin` on both rows: if a notification races with a cancel or the expiry sweep, one wins and the other gets 409; the provider's retry is then handled by the rules above.
+
+If the provider cannot start a payment, the booking is marked `PaymentFailed` (its slot is freed) and the API returns 503.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Payments:Provider` | `mock` | Provider new payments are started with |
+| `Payments:Mock:SigningKey` | dev key in `appsettings.Development.json` only | HMAC key of mock notifications, at least 32 characters |
+| `Payments:Mock:CheckoutBaseUrl` | `https://payments.mock.local/checkout/` | Base of the placeholder checkout URL |
+
+Docker Compose passes the mock key as `Payments__Mock__SigningKey` (or `MOCK_PAYMENTS_SIGNING_KEY` when set). The app does not start without it.
+
+Known limitations: refunds are not performed, a payment in `RefundRequired` has to be refunded by hand; a failed or expired booking cannot be paid again, the user creates a new booking; the booking is saved before the payment is started, so if saving the payment itself fails, the booking stays pending until it expires; the notification endpoint answers with an empty 200, real providers may expect a provider-specific acknowledgement.
+
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room or booking (or another user's booking requested by id), 409 overlap, already cancelled, already started, a status change not allowed in the current status (for example cancelling an expired booking), changed by a concurrent request or email already registered, 503 exchange-rate provider unavailable, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input or a payment notification with an invalid signature, 401 missing, invalid or expired token or wrong credentials, 403 action on another user's booking, 404 unknown room, booking, payment provider or payment (or another user's booking requested by id), 409 overlap, already cancelled, already started, a status change not allowed in the current status (for example cancelling an expired booking), changed by a concurrent request or email already registered, 503 exchange-rate or payment provider unavailable, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
 
 ```json
 {
@@ -373,7 +445,7 @@ Other errors carry a `detail` message, for example `"The room is already booked 
 
 ## Tests
 
-Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock. The background expiry worker is set to a one-day interval so it never runs during a test; expiry tests run the same sweep directly. `IExchangeRateProvider` is replaced with a fake whose rates and availability each test sets, so the tests never call Frankfurter.
+Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock. The background expiry worker is set to a one-day interval so it never runs during a test; expiry tests run the same sweep directly. `IExchangeRateProvider` is replaced with a fake whose rates and availability each test sets, so the tests never call Frankfurter. Payments use the real mock provider; tests sign notifications with it and post them to the notification endpoint like a provider would.
 
 | Test | What it checks |
 |---|---|
@@ -412,6 +484,15 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `CreateBooking_AmountWithMoreThanTwoDecimals_Returns400` | An amount with 3 decimals returns 400 (`amount`). |
 | `CreateBooking_PaidRoomWithoutAmount_OrFreeRoomWithAmount_Returns400` | A paid room without an amount and a free room with one both return 400 (`amount`). |
 | `CreateBooking_ProviderUnavailable_Returns503AndCreatesNoBooking` | When the provider fails, the API returns 503 ProblemDetails and creates no booking. |
+| `CreateBooking_PaidRoom_StartsPendingMockPaymentWithCheckoutUrl` | A paid booking starts a `Pending` mock payment with a reference and checkout URL; the payment stores the original amount, currency and EUR amount. |
+| `SimulatePayment_Success_ConfirmsBooking` | A successful payment confirms the booking and completes the payment. |
+| `SimulatePayment_Failure_MarksBookingPaymentFailedAndFreesTheSlot` | A failed payment marks the booking `PaymentFailed`, and another user can book the slot. |
+| `SimulatePayment_OtherUsersPayment_Returns404` | Bob cannot simulate Alice's payment; her booking stays pending. |
+| `Notification_RepeatedSuccessAndLaterFailure_Return200AndChangeNothing` | A repeated success and a later failure both return 200 and change nothing; all three notifications are recorded, one applied. |
+| `Notification_InvalidOrMissingSignature_Returns400WithoutSideEffects` | A tampered or unsigned notification returns 400 ProblemDetails; the booking and payment stay pending and nothing is recorded. |
+| `Notification_SuccessAfterPaymentDeadline_DoesNotConfirmAndRequiresRefund` | A success after the deadline, before or after the sweep, leaves the booking `Expired` and the payment `RefundRequired`. |
+| `Notification_SuccessForDifferentAmount_FailsBookingAndRequiresRefund` | A success for another amount fails the booking and marks the payment for refund. |
+| `Notification_UnknownProviderOrPayment_Returns404` | An unknown provider or payment reference returns 404. |
 
 ### Run the tests
 
@@ -419,7 +500,7 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 dotnet test
 ```
 
-Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and before each test the bookings and registered (non-seeded) users are deleted and the clock is reset, so the tests are independent.
+Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and before each test the payments, bookings and registered (non-seeded) users are deleted and the clock is reset, so the tests are independent.
 
 The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
 

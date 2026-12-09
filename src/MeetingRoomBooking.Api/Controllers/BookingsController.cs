@@ -23,9 +23,9 @@ public sealed class BookingsController : ControllerBase
     public async Task<ActionResult<BookingResponse>> GetById(int id, CancellationToken cancellationToken)
     {
         var actor = User.GetActor();
-        var booking = await _bookingService.GetByIdAsync(id, actor, cancellationToken);
+        var details = await _bookingService.GetByIdAsync(id, actor, cancellationToken);
 
-        return Ok(BookingResponse.FromEntity(booking, actor.UserId));
+        return Ok(BookingResponse.FromDetails(details, actor.UserId));
     }
 
     [HttpGet("mine")]
@@ -56,10 +56,10 @@ public sealed class BookingsController : ControllerBase
             request.Currency);
 
         var actor = User.GetActor();
-        var booking = await _bookingService.CreateAsync(input, actor, cancellationToken);
+        var details = await _bookingService.CreateAsync(input, actor, cancellationToken);
 
         return CreatedAtAction(
-            nameof(GetById), new { id = booking.Id }, BookingResponse.FromEntity(booking, actor.UserId));
+            nameof(GetById), new { id = details.Booking.Id }, BookingResponse.FromDetails(details, actor.UserId));
     }
 
     [HttpPost("{id:int}/cancel")]
