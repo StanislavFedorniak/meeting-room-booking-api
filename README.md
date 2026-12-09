@@ -91,9 +91,11 @@ npm ci
 npm start
 ```
 
-Open http://localhost:4200. Booking start and end are entered in UTC, the same as the schedule date.
+Open http://localhost:4200 and log in with one of the [test users](#authentication), for example `alice@example.com` / `Password123!`. Booking start and end are entered in UTC, the same as the schedule date.
 
-The client does not log in yet, so with authentication enabled the API answers it with 401. Login in the client is a separate follow-up.
+- The schedule needs a login; opening it without one leads to the login screen, which then returns to the page you asked for.
+- The access token is kept in the browser's `sessionStorage`: it survives a page reload, but not closing the tab. Every API request carries it as a bearer token; when the API answers 401 (expired or invalid token) the client forgets the session and shows the login screen. "Log out" in the header forgets the token.
+- The schedule shows each booking's status and marks your own bookings with "Yours". Only your own bookings have a Cancel button; the API still checks ownership and its 403/409 errors are shown.
 
 ## Authentication
 
@@ -583,11 +585,11 @@ Assumptions:
 
 Known limitations:
 
-- **Authentication:** no refresh tokens (log in again after expiry), no logout or token revocation, no password reset, no external identity providers. Test users and their passwords exist only in `Development`.
+- **Authentication:** no refresh tokens (log in again after expiry), no server-side logout or token revocation, no password reset, no external identity providers. Test users and their passwords exist only in `Development`.
 - **Expiry:** between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to `Bookings:ExpirySweepInterval`; it no longer blocks new bookings of the slot.
 - **Exchange rates:** not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published one (on weekends and holidays it may be a few days old, see `exchangeRateDate`); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
 - **Payments:** only the mock provider exists, with a placeholder checkout URL. Refunds are not performed: a payment in `RefundRequired` (late, mismatched or for a cancelled booking) has to be refunded by hand. A failed or expired booking cannot be paid again; the user creates a new one. The booking is saved before the payment is started, so if saving the payment itself fails, the booking stays pending until it expires. The notification endpoint answers with an empty 200; real providers may expect a provider-specific acknowledgement.
-- **Client:** the Angular screen does not log in yet, so it gets 401 from the API.
+- **Client:** the token lives in `sessionStorage`, so a script injected into the page (XSS) could read it; an HttpOnly cookie would avoid that but needs cookie auth and CSRF protection in the API. Logout only forgets the token in the browser; the token stays valid until it expires. Cancel is offered only for your own bookings, also for admins (no admin screens). Paid rooms cannot be booked from the client yet: amount, currency and payment are not in the UI.
 - **Lists:** `GET /api/bookings/mine` and the room schedule have no paging.
 
 ## AI usage
