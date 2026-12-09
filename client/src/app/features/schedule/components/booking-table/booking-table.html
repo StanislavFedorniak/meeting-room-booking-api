@@ -36,21 +36,54 @@
           <span class="badge" [class]="statusBadges[booking.status].style">
             {{ statusBadges[booking.status].label }}
           </span>
+          @if (awaitsMyPayment(booking) && booking.paymentDueAtUtc) {
+            <div class="small text-body-secondary">
+              pay by {{ utcTime(booking.paymentDueAtUtc) }} UTC
+            </div>
+          }
         </td>
         <td class="text-end">
           @if (booking.isMine) {
-            <button
-              type="button"
-              class="btn btn-outline-danger btn-sm"
-              [attr.aria-label]="'Cancel booking ' + booking.title"
-              [disabled]="cancellingId() !== undefined"
-              (click)="cancelBooking.emit(booking)"
-            >
-              @if (cancellingId() === booking.id) {
-                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+            <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+              @if (awaitsMyPayment(booking)) {
+                <button
+                  type="button"
+                  class="btn btn-outline-success btn-sm"
+                  [attr.aria-label]="'Pay for booking ' + booking.title + ' (mock payment)'"
+                  [disabled]="busy() !== undefined"
+                  (click)="simulatePayment.emit({ booking, outcome: 'Succeeded' })"
+                >
+                  @if (isBusy(booking, 'Succeeded')) {
+                    <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                  }
+                  Pay (mock)
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-outline-secondary btn-sm"
+                  [attr.aria-label]="'Fail payment for booking ' + booking.title + ' (mock payment)'"
+                  [disabled]="busy() !== undefined"
+                  (click)="simulatePayment.emit({ booking, outcome: 'Failed' })"
+                >
+                  @if (isBusy(booking, 'Failed')) {
+                    <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                  }
+                  Fail payment (mock)
+                </button>
               }
-              Cancel
-            </button>
+              <button
+                type="button"
+                class="btn btn-outline-danger btn-sm"
+                [attr.aria-label]="'Cancel booking ' + booking.title"
+                [disabled]="busy() !== undefined"
+                (click)="cancelBooking.emit(booking)"
+              >
+                @if (isBusy(booking, 'cancel')) {
+                  <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                }
+                Cancel
+              </button>
+            </div>
           }
         </td>
       </tr>

@@ -1,4 +1,11 @@
-import { isIsoDate, overlapsUtcDay, todayUtc, utcDayOf, utcInputToIso } from './utc-date';
+import {
+  isIsoDate,
+  overlapsUtcDay,
+  todayUtc,
+  utcDayOf,
+  utcInputToIso,
+  utcTimeOf,
+} from './utc-date';
 
 describe('utc-date', () => {
   it('todayUtc uses the UTC calendar day', () => {
@@ -8,6 +15,11 @@ describe('utc-date', () => {
   it('utcDayOf returns the UTC day of a timestamp', () => {
     expect(utcDayOf('2026-12-10T23:30:00Z')).toBe('2026-12-10');
     expect(utcDayOf('2026-12-11T00:00:00Z')).toBe('2026-12-11');
+  });
+
+  it('utcTimeOf returns the UTC time of a timestamp', () => {
+    expect(utcTimeOf('2026-12-10T23:30:45.123Z')).toBe('23:30');
+    expect(utcTimeOf('2026-12-11T01:05:00+02:00')).toBe('23:05');
   });
 
   it('isIsoDate accepts only YYYY-MM-DD dates', () => {

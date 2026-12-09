@@ -25,6 +25,13 @@ export function errorMessage(error: unknown): string {
       .join(' ');
   }
 
+  if (httpError.status === 503) {
+    return (
+      (hasProblem && problem.detail) ||
+      'A service the API depends on is unavailable. Please try again later.'
+    );
+  }
+
   if (!hasProblem || !problem.title) {
     return `Request failed with status ${httpError.status}.`;
   }

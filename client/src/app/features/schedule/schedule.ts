@@ -13,22 +13,24 @@ import {
 import { rxResource } from '@angular/core/rxjs-interop';
 import { FieldTree, ValidationError, form, submit } from '@angular/forms/signals';
 import { Router } from '@angular/router';
-import { finalize, firstValueFrom } from 'rxjs';
+import { finalize, firstValueFrom, switchMap } from 'rxjs';
 
-import { Booking } from '../../core/models/booking';
+import { Booking, PaymentOutcome } from '../../core/models/booking';
 import { BookingsService } from '../../core/services/bookings-service';
 import { RoomsService } from '../../core/services/rooms-service';
 import { errorMessage, problemFieldErrors } from '../../core/utils/error-message';
+import { bookingPriceEur, formatEur } from '../../core/utils/money';
 import {
   isIsoDate,
   overlapsUtcDay,
   todayUtc,
   utcDayOf,
   utcInputToIso,
+  utcTimeOf,
 } from '../../core/utils/utc-date';
 import { BookingDraft, bookingDraftSchema, defaultBookingDraft } from './booking-draft';
 import { BookingForm } from './components/booking-form/booking-form';
-import { BookingTable } from './components/booking-table/booking-table';
+import { BookingAction, BookingTable } from './components/booking-table/booking-table';
 import { ScheduleFilters } from './components/schedule-filters/schedule-filters';
 
 @Component({
@@ -77,18 +79,36 @@ export class Schedule {
     return error ? errorMessage(error) : undefined;
   });
 
-  protected readonly selectedRoomName = computed(
-    () => this.roomList().find((room) => room.id === this.selectedRoomId())?.name,
+  private readonly selectedRoom = computed(() =>
+    this.roomList().find((room) => room.id === this.selectedRoomId()),
   );
+  protected readonly selectedRoomName = computed(() => this.selectedRoom()?.name);
+  protected readonly selectedRoomIsPaid = computed(() => this.selectedRoom()?.isPaid ?? false);
 
   private readonly draft = linkedSignal<string, BookingDraft>({
     source: this.selectedDate,
     computation: (date, previous) => ({
       ...defaultBookingDraft(date),
       title: previous?.value.title ?? '',
+      amount: previous?.value.amount ?? '',
+      currency: previous?.value.currency ?? 'EUR',
     }),
   });
-  protected readonly bookingForm = form(this.draft, bookingDraftSchema);
+  protected readonly bookingForm = form(
+    this.draft,
+    bookingDraftSchema(() => this.selectedRoomIsPaid()),
+  );
+
+  protected readonly priceEur = computed(() => {
+    const pricePerHourEur = this.selectedRoom()?.pricePerHourEur;
+    const { start, end } = this.draft();
+    if (pricePerHourEur == null || !start || !end) {
+      return undefined;
+    }
+
+    const price = bookingPriceEur(pricePerHourEur, utcInputToIso(start), utcInputToIso(end));
+    return price === undefined ? undefined : formatEur(price);
+  });
 
   private readonly selection = computed(() => ({
     roomId: this.selectedRoomId(),
@@ -103,36 +123,78 @@ export class Schedule {
     computation: () => undefined,
   });
 
-  protected readonly cancellingId = signal<number | undefined>(undefined);
-  protected readonly cancelResult = linkedSignal<
+  protected readonly busy = signal<BookingAction | undefined>(undefined);
+  protected readonly actionResult = linkedSignal<
     unknown,
     { isError: boolean; message: string } | undefined
   >({
     source: this.selection,
     computation: () => undefined,
   });
-  private readonly cancelStatus = viewChild<ElementRef<HTMLElement>>('cancelStatus');
+  private readonly actionStatus = viewChild<ElementRef<HTMLElement>>('actionStatus');
 
   protected cancelBooking(booking: Booking): void {
-    this.cancellingId.set(booking.id);
-    this.cancelResult.set(undefined);
+    this.busy.set({ bookingId: booking.id, action: 'cancel' });
+    this.actionResult.set(undefined);
 
     this.bookingsService
       .cancelBooking(booking.id)
-      .pipe(finalize(() => this.cancellingId.set(undefined)))
+      .pipe(finalize(() => this.busy.set(undefined)))
       .subscribe({
         next: () => {
           this.bookings.update((bookings) => bookings?.filter((item) => item.id !== booking.id));
-          this.showCancelResult(false, `Booking "${booking.title}" cancelled.`);
+          this.showActionResult(false, `Booking "${booking.title}" cancelled.`);
         },
         error: (error: unknown) =>
-          this.showCancelResult(true, `Could not cancel the booking. ${errorMessage(error)}`),
+          this.showActionResult(true, `Could not cancel the booking. ${errorMessage(error)}`),
       });
   }
 
-  private showCancelResult(isError: boolean, message: string): void {
-    this.cancelResult.set({ isError, message });
-    afterNextRender(() => this.cancelStatus()?.nativeElement.focus(), {
+  protected simulatePayment({ booking, outcome }: { booking: Booking; outcome: PaymentOutcome }) {
+    this.busy.set({ bookingId: booking.id, action: outcome });
+    this.actionResult.set(undefined);
+
+    this.bookingsService
+      .getBooking(booking.id)
+      .pipe(
+        switchMap(({ payment }) => {
+          if (!payment) {
+            throw new Error('The booking has no payment to complete.');
+          }
+          return this.bookingsService.simulatePayment(payment, outcome);
+        }),
+        finalize(() => this.busy.set(undefined)),
+      )
+      .subscribe({
+        next: (updated) => this.showPaymentResult(updated),
+        error: (error: unknown) =>
+          this.showActionResult(true, `Could not complete the payment. ${errorMessage(error)}`),
+      });
+  }
+
+  private showPaymentResult(updated: Booking): void {
+    const holdsSlot = updated.status === 'Confirmed' || updated.status === 'PendingPayment';
+    this.bookings.update((bookings) =>
+      holdsSlot
+        ? bookings?.map((item) => (item.id === updated.id ? updated : item))
+        : bookings?.filter((item) => item.id !== updated.id),
+    );
+
+    if (updated.status === 'Confirmed') {
+      this.showActionResult(false, `Payment succeeded: booking "${updated.title}" is confirmed.`);
+    } else if (updated.status === 'PaymentFailed') {
+      this.showActionResult(
+        true,
+        `Payment failed: booking "${updated.title}" is not confirmed and its time slot is free again.`,
+      );
+    } else {
+      this.showActionResult(true, `Booking "${updated.title}" is now ${updated.status}.`);
+    }
+  }
+
+  private showActionResult(isError: boolean, message: string): void {
+    this.actionResult.set({ isError, message });
+    afterNextRender(() => this.actionStatus()?.nativeElement.focus(), {
       injector: this.injector,
     });
   }
@@ -148,6 +210,7 @@ export class Schedule {
 
     await submit(this.bookingForm, async (draftForm) => {
       const draft = draftForm().value();
+      const isPaid = this.selectedRoomIsPaid();
       try {
         const booking = await firstValueFrom(
           this.bookingsService.createBooking({
@@ -155,10 +218,12 @@ export class Schedule {
             title: draft.title.trim(),
             start: utcInputToIso(draft.start),
             end: utcInputToIso(draft.end),
+            amount: isPaid ? Number(draft.amount.trim()) : null,
+            currency: isPaid ? draft.currency.trim().toUpperCase() : null,
           }),
         );
         this.showCreated(booking);
-        draftForm().reset(defaultBookingDraft(this.selectedDate()));
+        draftForm().reset({ ...defaultBookingDraft(this.selectedDate()), currency: draft.currency });
         draftForm.title().focusBoundControl();
         return undefined;
       } catch (error: unknown) {
@@ -172,18 +237,21 @@ export class Schedule {
       booking.roomId === this.selectedRoomId() &&
       overlapsUtcDay(booking.startUtc, booking.endUtc, this.selectedDate());
 
+    const created = isOnSelectedDay
+      ? `Booking "${booking.title}" created.`
+      : `Booking "${booking.title}" created for ${utcDayOf(booking.startUtc)} (UTC).`;
+    const payment = booking.paymentDueAtUtc
+      ? ` Pay for it by ${utcTimeOf(booking.paymentDueAtUtc)} UTC, otherwise it expires.`
+      : '';
+
     if (isOnSelectedDay) {
       this.bookings.update((bookings) =>
         bookings
           ? [...bookings, booking].sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc))
           : bookings,
       );
-      this.createSuccess.set(`Booking "${booking.title}" created.`);
-    } else {
-      this.createSuccess.set(
-        `Booking "${booking.title}" created for ${utcDayOf(booking.startUtc)} (UTC).`,
-      );
     }
+    this.createSuccess.set(created + payment);
   }
 
   private submissionErrors(
@@ -194,6 +262,8 @@ export class Schedule {
       title: draftForm.title,
       start: draftForm.start,
       end: draftForm.end,
+      amount: draftForm.amount,
+      currency: draftForm.currency,
     };
 
     const errors: ValidationError.WithOptionalFieldTree[] = [];

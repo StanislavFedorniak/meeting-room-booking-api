@@ -96,6 +96,8 @@ Open http://localhost:4200 and log in with one of the [test users](#authenticati
 - The schedule needs a login; opening it without one leads to the login screen, which then returns to the page you asked for.
 - The access token is kept in the browser's `sessionStorage`: it survives a page reload, but not closing the tab. Every API request carries it as a bearer token; when the API answers 401 (expired or invalid token) the client forgets the session and shows the login screen. "Log out" in the header forgets the token.
 - The schedule shows each booking's status and marks your own bookings with "Yours". Only your own bookings have a Cancel button; the API still checks ownership and its 403/409 errors are shown.
+- The room list shows each room's price per hour, or "free". For a paid room (Sirius) the form also asks for the amount you pay and its currency, and shows the price of the selected time in EUR. Conversion errors (amount below the price, unsupported currency) appear under the fields; an unavailable exchange-rate service (503) appears above the form.
+- A booking of a paid room appears as "Pending payment" with the time it must be paid by. Your pending bookings have "Pay (mock)" and "Fail payment (mock)" buttons: they call the mock provider's `simulate` endpoint (`Development` only) and update the row. A paid booking turns "Confirmed"; a failed one leaves the schedule, because its slot is free again, and a message says so.
 
 ## Authentication
 
@@ -571,7 +573,7 @@ dotnet test
 
 Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and before each test the payments, bookings and registered (non-seeded) users are deleted and the clock is reset, so the tests are independent.
 
-The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
+The client has unit tests for UTC date handling, booking price and amount/currency checks, and error messages (including 503): `cd client && npm test -- --watch=false`.
 
 ## Assumptions and known limitations
 
@@ -589,7 +591,7 @@ Known limitations:
 - **Expiry:** between sweeps, `GET` may still show an overdue booking as `PendingPayment` for up to `Bookings:ExpirySweepInterval`; it no longer blocks new bookings of the slot.
 - **Exchange rates:** not cached, so every non-EUR booking calls Frankfurter; the rate is the provider's latest published one (on weekends and holidays it may be a few days old, see `exchangeRateDate`); a booking rejected after the rate call (for example a concurrent overlap) has still used one provider call.
 - **Payments:** only the mock provider exists, with a placeholder checkout URL. Refunds are not performed: a payment in `RefundRequired` (late, mismatched or for a cancelled booking) has to be refunded by hand. A failed or expired booking cannot be paid again; the user creates a new one. The booking is saved before the payment is started, so if saving the payment itself fails, the booking stays pending until it expires. The notification endpoint answers with an empty 200; real providers may expect a provider-specific acknowledgement.
-- **Client:** the token lives in `sessionStorage`, so a script injected into the page (XSS) could read it; an HttpOnly cookie would avoid that but needs cookie auth and CSRF protection in the API. Logout only forgets the token in the browser; the token stays valid until it expires. Cancel is offered only for your own bookings, also for admins (no admin screens). Paid rooms cannot be booked from the client yet: amount, currency and payment are not in the UI.
+- **Client:** the token lives in `sessionStorage`, so a script injected into the page (XSS) could read it; an HttpOnly cookie would avoid that but needs cookie auth and CSRF protection in the API. Logout only forgets the token in the browser; the token stays valid until it expires. Cancel is offered only for your own bookings, also for admins (no admin screens). The mock payment buttons are shown in every build, but the API answers them with 404 outside `Development`; there is no real checkout page. The schedule lists only slot-holding bookings, so `PaymentFailed` and `Expired` bookings are visible only in the message right after the action.
 - **Lists:** `GET /api/bookings/mine` and the room schedule have no paging.
 
 ## AI usage

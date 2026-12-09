@@ -60,6 +60,53 @@
         }
       </div>
     </div>
+
+    @if (paid()) {
+      <div class="col-sm-6">
+        <label for="booking-amount" class="form-label">Amount you pay</label>
+        <input
+          id="booking-amount"
+          type="text"
+          inputmode="decimal"
+          class="form-control"
+          aria-describedby="booking-price booking-amount-errors"
+          [formField]="form().amount"
+          [class.is-invalid]="showErrors(form().amount)"
+          [attr.aria-invalid]="showErrors(form().amount)"
+        />
+        <div id="booking-amount-errors" class="invalid-feedback">
+          @for (error of form().amount().errors(); track $index) {
+            <div>{{ error.message }}</div>
+          }
+        </div>
+      </div>
+
+      <div class="col-sm-6">
+        <label for="booking-currency" class="form-label">Currency</label>
+        <input
+          id="booking-currency"
+          type="text"
+          class="form-control text-uppercase"
+          autocapitalize="characters"
+          aria-describedby="booking-price booking-currency-errors"
+          [formField]="form().currency"
+          [class.is-invalid]="showErrors(form().currency)"
+          [attr.aria-invalid]="showErrors(form().currency)"
+        />
+        <div id="booking-currency-errors" class="invalid-feedback">
+          @for (error of form().currency().errors(); track $index) {
+            <div>{{ error.message }}</div>
+          }
+        </div>
+      </div>
+
+      <p id="booking-price" class="col-12 form-text mt-1">
+        @if (priceEur(); as price) {
+          Price for this time: {{ price }}.
+        }
+        The amount is converted to EUR and must cover the price; payment is confirmed afterwards.
+      </p>
+    }
   </div>
 
   <button type="submit" class="btn btn-primary mt-3" [disabled]="submitDisabled()">

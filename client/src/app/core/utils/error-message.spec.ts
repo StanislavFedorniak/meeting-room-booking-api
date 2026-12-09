@@ -91,6 +91,21 @@ describe('errorMessage', () => {
     );
   });
 
+  it('uses the 503 detail when an external provider is unavailable', () => {
+    const error = new HttpErrorResponse({
+      status: 503,
+      error: {
+        title: 'Service Unavailable',
+        detail: 'The exchange-rate service is unavailable. Try again later.',
+      },
+    });
+
+    expect(errorMessage(error)).toBe('The exchange-rate service is unavailable. Try again later.');
+    expect(errorMessage(new HttpErrorResponse({ status: 503 }))).toBe(
+      'A service the API depends on is unavailable. Please try again later.',
+    );
+  });
+
   it('reports an unreachable API', () => {
     expect(errorMessage(new HttpErrorResponse({ status: 0 }))).toContain('not reachable');
   });

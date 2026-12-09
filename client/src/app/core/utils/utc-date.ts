@@ -8,6 +8,10 @@ export function utcDayOf(utcTimestamp: string): string {
   return new Date(utcTimestamp).toISOString().slice(0, 10);
 }
 
+export function utcTimeOf(utcTimestamp: string): string {
+  return new Date(utcTimestamp).toISOString().slice(11, 16);
+}
+
 export function utcInputToIso(value: string): string {
   return `${value.slice(0, 16)}:00Z`;
 }
