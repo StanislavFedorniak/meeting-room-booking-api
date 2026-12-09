@@ -19,7 +19,7 @@ public sealed class BookingsTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await _factory.ResetBookingsAsync(TestContext.Current.CancellationToken);
+        await _factory.ResetAsync(TestContext.Current.CancellationToken);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -27,7 +27,7 @@ public sealed class BookingsTests : IAsyncLifetime
     [Fact]
     public async Task CreateBooking_OverlappingActiveBooking_Returns409_BackToBackBooking_Returns201()
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
         using var first = await PostBookingAsync(client, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
@@ -54,7 +54,7 @@ public sealed class BookingsTests : IAsyncLifetime
     public async Task CreateBooking_InvalidInput_Returns400ValidationProblemDetails(
         string title, string start, string end, string expectedErrorKey)
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
         using var response = await PostBookingAsync(client, title, start, end);
 
@@ -74,7 +74,7 @@ public sealed class BookingsTests : IAsyncLifetime
     public async Task CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails(
         string start, string end, string expectedErrorKey)
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
         using var response = await PostBookingAsync(client, "Planning", start, end);
 
@@ -88,19 +88,20 @@ public sealed class BookingsTests : IAsyncLifetime
     [Fact]
     public async Task CancelBooking_AfterStart_Returns409AndKeepsBooking()
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
         var ct = TestContext.Current.CancellationToken;
         using var create = await PostBookingAsync(client, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
         var booking = await create.Content.ReadFromJsonAsync<BookingResponse>(ct);
         Assert.NotNull(booking);
 
         _factory.Time.UtcNow = new DateTimeOffset(2026, 12, 10, 10, 30, 0, TimeSpan.Zero);
+        using var laterClient = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
-        using var cancel = await client.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct);
+        using var cancel = await laterClient.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct);
         Assert.Equal(HttpStatusCode.Conflict, cancel.StatusCode);
         Assert.Equal(ProblemJson, cancel.Content.Headers.ContentType?.MediaType);
 
-        var stored = await client.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
+        var stored = await laterClient.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
         Assert.NotNull(stored);
         Assert.Equal("Active", stored.Status);
     }

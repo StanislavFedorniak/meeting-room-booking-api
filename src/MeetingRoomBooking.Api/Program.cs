@@ -1,5 +1,7 @@
 using MeetingRoomBooking.Api.Errors;
 using MeetingRoomBooking.Api.Json;
+using MeetingRoomBooking.Api.OpenApi;
+using MeetingRoomBooking.Api.Security;
 using MeetingRoomBooking.Data;
 using MeetingRoomBooking.Data.Seeding;
 using MeetingRoomBooking.Integrations;
@@ -19,7 +21,10 @@ builder.Services
         options.JsonSerializerOptions.Converters.Add(new StrictDateTimeOffsetConverter()));
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<DomainExceptionHandler>();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options => options
+    .AddDocumentTransformer<BearerSecurityTransformer>()
+    .AddOperationTransformer<BearerSecurityTransformer>());
+builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
     .AllowAnyHeader()
@@ -38,9 +43,12 @@ if (app.Environment.IsDevelopment())
 {
     await app.Services.MigrateDatabaseAsync(app.Lifetime.ApplicationStopping);
     await app.Services.SeedDevelopmentUsersAsync(app.Lifetime.ApplicationStopping);
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "v1"));
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapControllers();
 

@@ -1,4 +1,8 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using MeetingRoomBooking.Api.Auth;
 using MeetingRoomBooking.Data;
+using MeetingRoomBooking.Data.Seeding;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -8,7 +12,7 @@ using Testcontainers.PostgreSql;
 
 [assembly: AssemblyFixture(typeof(MeetingRoomBooking.Api.IntegrationTests.PostgresApiFactory))]
 
-// All tests share one database and clear bookings before each test, so they must not run in parallel.
+// All tests share one database and clear it before each test, so they must not run in parallel.
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
 
 namespace MeetingRoomBooking.Api.IntegrationTests;
@@ -40,15 +44,41 @@ public sealed class PostgresApiFactory : WebApplicationFactory<Program>, IAsyncL
     }
 
     /// <summary>
-    /// Deletes all bookings and resets the clock so each test starts from the seeded rooms at <see cref="DefaultUtcNow"/>.
+    /// Deletes all bookings and registered users and resets the clock, so each test starts from the seeded rooms
+    /// and users at <see cref="DefaultUtcNow"/>.
     /// </summary>
-    public async Task ResetBookingsAsync(CancellationToken cancellationToken)
+    public async Task ResetAsync(CancellationToken cancellationToken)
     {
         Time.UtcNow = DefaultUtcNow;
 
         await using var scope = Services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
         await dbContext.Bookings.ExecuteDeleteAsync(cancellationToken);
+        await dbContext.Users
+            .Where(user => !DevelopmentUserSeeder.Emails.Contains(user.Email))
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// A client that sends the access token obtained from the real login endpoint.
+    /// </summary>
+    public async Task<HttpClient> CreateAuthenticatedClientAsync(string email, string password = TestUsers.Password)
+    {
+        var client = CreateClient();
+        var token = await LoginAsync(client, email, password);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        return client;
+    }
+
+    public static async Task<string> LoginAsync(HttpClient client, string email, string password)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/auth/login", new { email, password }, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var login = await response.Content.ReadFromJsonAsync<LoginResponse>(TestContext.Current.CancellationToken);
+
+        return login!.AccessToken;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

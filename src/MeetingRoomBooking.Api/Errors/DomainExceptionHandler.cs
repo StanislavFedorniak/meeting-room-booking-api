@@ -26,6 +26,7 @@ internal sealed class DomainExceptionHandler : IExceptionHandler
             {
                 Status = StatusCodes.Status400BadRequest,
             },
+            AuthenticationFailedException => new ProblemDetails { Status = StatusCodes.Status401Unauthorized, Detail = exception.Message },
             NotFoundException => new ProblemDetails { Status = StatusCodes.Status404NotFound, Detail = exception.Message },
             ConflictException => new ProblemDetails { Status = StatusCodes.Status409Conflict, Detail = exception.Message },
             _ => null,

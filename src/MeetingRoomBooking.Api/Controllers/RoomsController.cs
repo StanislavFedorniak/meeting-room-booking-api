@@ -9,6 +9,7 @@ namespace MeetingRoomBooking.Api.Controllers;
 
 [ApiController]
 [Route("api/rooms")]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized, "application/problem+json")]
 public sealed class RoomsController : ControllerBase
 {
     private readonly IRoomService _roomService;
