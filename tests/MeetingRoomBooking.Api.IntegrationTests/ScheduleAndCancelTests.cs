@@ -18,7 +18,7 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await _factory.ResetBookingsAsync(TestContext.Current.CancellationToken);
+        await _factory.ResetAsync(TestContext.Current.CancellationToken);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -26,7 +26,7 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
     [Fact]
     public async Task GetRoomSchedule_BookingSpanningMidnight_AppearsOnBothDaysOrderedByStart()
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
 
         var overnight = await CreateBookingAsync(client, RoomId, "Overnight", "2026-12-10T23:00:00Z", "2026-12-11T01:00:00Z");
         var morningDay2 = await CreateBookingAsync(client, RoomId, "Morning", "2026-12-11T09:00:00Z", "2026-12-11T10:00:00Z");
@@ -46,7 +46,7 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
     [Fact]
     public async Task CancelBooking_RemovesFromScheduleKeepsRecordAndFreesSlot()
     {
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
         var ct = TestContext.Current.CancellationToken;
         var booking = await CreateBookingAsync(client, RoomId, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
 
@@ -75,7 +75,7 @@ public sealed class ScheduleAndCancelTests : IAsyncLifetime
     public async Task CancelBooking_ConcurrentRequests_ExactlyOneSucceeds()
     {
         const int requestCount = 10;
-        using var client = _factory.CreateClient();
+        using var client = await _factory.CreateAuthenticatedClientAsync(TestUsers.Alice);
         var ct = TestContext.Current.CancellationToken;
         var booking = await CreateBookingAsync(client, RoomId, "Contested", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
 

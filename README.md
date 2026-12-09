@@ -29,14 +29,15 @@ Swagger UI: http://localhost:5080/swagger, client: http://localhost:4200
 
 ## Architecture
 
-Four layers; dependencies point inward, so the booking rules do not know about EF Core or HTTP.
+Layers; dependencies point inward, so the booking rules do not know about EF Core, HTTP or external libraries.
 
 | Project | Responsibility | References |
 |---|---|---|
-| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`), `BookingStatus`, domain exceptions, repository interfaces | nothing |
-| `MeetingRoomBooking.Services` | Booking rules and application services (`IRoomService`, `IBookingService`) | Core |
+| `MeetingRoomBooking.Core` | Entities (`Room`, `Booking`, `User`), enums, domain exceptions, repository interfaces, ports for external services (`IPasswordHasher`) | nothing |
+| `MeetingRoomBooking.Services` | Booking, authentication and user rules (`IRoomService`, `IBookingService`, `IAuthService`, `IUserService`) | Core |
 | `MeetingRoomBooking.Data` | `BookingDbContext`, entity configurations, migrations, seed data, repository implementations | Core, EF Core |
-| `MeetingRoomBooking.Api` | Controllers, request/response DTOs, mapping, ProblemDetails, DI composition, OpenAPI | Services; Data only for DI registration |
+| `MeetingRoomBooking.Integrations` | Adapters for the Core ports: password hashing with ASP.NET Core Identity's `PasswordHasher<T>` | Core |
+| `MeetingRoomBooking.Api` | Controllers, request/response DTOs, mapping, ProblemDetails, JWT issuing and authentication setup, DI composition, OpenAPI | Services; Data and Integrations only for DI registration |
 
 Controllers validate request DTOs and map them to service inputs; services apply the booking rules through repository interfaces; repositories in Data talk to PostgreSQL. Domain exceptions become ProblemDetails responses in one `IExceptionHandler`.
 
@@ -73,6 +74,8 @@ No manual setup. In `Development` (both options above) the API applies EF Core m
 
 The connection string is `ConnectionStrings:Default` in `src/MeetingRoomBooking.Api/appsettings.Development.json`.
 
+In `Development` the API also adds test users if they are missing (see [Authentication](#authentication)). They are created at startup, not by a migration, so accounts with known passwords never reach a non-development database.
+
 ### Client (optional)
 
 One Angular screen: choose a room and a UTC date, view the schedule, create a booking and see API errors. Start the API first, then:
@@ -85,17 +88,85 @@ npm start
 
 Open http://localhost:4200. Booking start and end are entered in UTC, the same as the schedule date.
 
+The client does not log in yet, so with authentication enabled the API answers it with 401. Login in the client is a separate follow-up.
+
+## Authentication
+
+Every endpoint except login and register requires a JWT access token: `Authorization: Bearer <token>`. Without a valid token the API returns 401 ProblemDetails. The API issues the tokens itself; there is no external identity provider.
+
+1. `POST /api/auth/login` with email and password returns `accessToken` and `expiresAtUtc`.
+2. Send the token in the `Authorization` header. In Swagger UI, click **Authorize** and paste the token.
+
+Test users (seeded in `Development` only, dev-only credentials):
+
+| Email | Password | Role |
+|---|---|---|
+| `alice@example.com` | `Password123!` | User |
+| `bob@example.com` | `Password123!` | User |
+| `admin@example.com` | `Password123!` | Admin |
+
+New users can register with `POST /api/auth/register`; they always get the `User` role.
+
+- Passwords are hashed with ASP.NET Core Identity's `PasswordHasher<T>` (PBKDF2). Emails are case-insensitive (stored in lower case) and unique.
+- A wrong password and an unknown email return the same 401, and take the same time, so the response does not reveal whether an account exists.
+- Tokens are signed with HMAC-SHA256 and carry `sub` (user id), `email` and `role`.
+
+Settings come from the `Jwt` section and are validated on startup:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Jwt:SigningKey` | dev key in `appsettings.Development.json` only | HMAC key, at least 32 characters |
+| `Jwt:Issuer` | `MeetingRoomBooking` | `iss` claim, validated |
+| `Jwt:Audience` | `MeetingRoomBooking` | `aud` claim, validated |
+| `Jwt:AccessTokenLifetime` | `01:00:00` | Token lifetime |
+
+Docker Compose passes the key as `Jwt__SigningKey` and uses the `JWT_SIGNING_KEY` environment variable when it is set. Outside `Development` the key must come from the environment; the app does not start without it.
+
+Known limitations: no refresh tokens (log in again after expiry), no logout or token revocation, no password reset, no external identity providers.
+
 ## API reference
 
-All times are in UTC. Request times must be ISO 8601 with an explicit offset or `Z`.
+All times are in UTC. Request times must be ISO 8601 with an explicit offset or `Z`. Every endpoint except login and register also returns 401 without a valid token.
 
 | Method | Route | Description | Success | Errors |
 |---|---|---|---|---|
+| `POST` | `/api/auth/login` | Log in and get an access token (anonymous) | 200 | 400, 401 |
+| `POST` | `/api/auth/register` | Register a user with the `User` role (anonymous) | 201 + `Location` | 400, 409 |
+| `GET` | `/api/users/me` | The current user | 200 | — |
 | `GET` | `/api/rooms` | List rooms, ordered by name | 200 | — |
 | `GET` | `/api/rooms/{roomId}/bookings?date=YYYY-MM-DD` | Active bookings of a room that overlap the UTC day, ordered by start | 200 | 400, 404 |
 | `GET` | `/api/bookings/{id}` | Get a booking, including a cancelled one | 200 | 404 |
 | `POST` | `/api/bookings` | Create a booking | 201 + `Location` | 400, 404, 409 |
 | `POST` | `/api/bookings/{id}/cancel` | Cancel a booking | 200 | 404, 409 |
+
+### Log in
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+
+{ "email": "alice@example.com", "password": "Password123!" }
+```
+
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+  "tokenType": "Bearer",
+  "expiresAtUtc": "2026-12-09T11:48:05Z",
+  "user": { "id": 1, "email": "alice@example.com", "displayName": "Alice", "role": "User" }
+}
+```
+
+### Register
+
+```http
+POST /api/auth/register
+Content-Type: application/json
+
+{ "email": "carol@example.com", "password": "Secret-123", "displayName": "Carol" }
+```
+
+`email` must be a valid address (at most 256 characters), `password` 8 to 128 characters, `displayName` not blank and at most 100 characters. Response `201 Created` with `Location: /api/users/me` and the user in the same shape as `user` above. An email that is already registered, in any letter case, returns 409. Registering does not log in: call login next.
 
 ### List rooms
 
@@ -184,7 +255,7 @@ The time limits come from the `Bookings` section of `src/MeetingRoomBooking.Api/
 
 ## Errors
 
-Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 404 unknown room or booking, 409 overlap, already cancelled, already started or changed by a concurrent request, 500 unexpected error (no internal details). Validation errors list problems per field:
+Every error is [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457): 400 invalid input, 401 missing, invalid or expired token or wrong credentials, 404 unknown room or booking, 409 overlap, already cancelled, already started, changed by a concurrent request or email already registered, 500 unexpected error (no internal details). Without a token, an unknown route also returns 401 rather than 404, so anonymous callers cannot probe which routes exist. Validation errors list problems per field:
 
 ```json
 {
@@ -204,7 +275,7 @@ Other errors carry a `detail` message, for example `"The room already has an act
 
 ## Tests
 
-Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is.
+Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the real API (`WebApplicationFactory<Program>`) backed by PostgreSQL in Testcontainers. The API's `TimeProvider` is replaced with a test clock fixed at `2026-12-01T00:00Z`, so the hard-coded dates in the tests stay in the future whatever the real date is. Tests authenticate as the seeded users through the real login endpoint; token lifetime is checked against the same test clock.
 
 | Test | What it checks |
 |---|---|
@@ -215,6 +286,14 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 | `CreateBooking_OutsideTimeLimits_Returns400ValidationProblemDetails` | Start in the past, a 10-minute and a 9-hour booking, and a start beyond the 90-day horizon return 400 with the right error key. |
 | `CancelBooking_AfterStart_Returns409AndKeepsBooking` | After the clock moves past the start, cancel returns 409 and the booking stays active. |
 | `CancelBooking_ConcurrentRequests_ExactlyOneSucceeds` | Ten parallel cancels of one booking: exactly one returns 200, the rest return 409 ProblemDetails, and the booking ends up `Cancelled`. |
+| `GetRooms_WithoutToken_Returns401ProblemDetails`, `GetRooms_WithInvalidToken_Returns401` | Without a token, or with a malformed one, the API returns 401 ProblemDetails. |
+| `Login_ValidCredentials_ReturnsTokenThatGrantsAccess` | Login (email in any letter case) returns a token with a one-hour expiry that opens `GET /api/rooms`. |
+| `Login_InvalidCredentials_ReturnsSame401` | A wrong password and an unknown email return the same 401 ProblemDetails. |
+| `GetCurrentUser_ReturnsUserFromToken` | `GET /api/users/me` returns the user from the token, including the `Admin` role. |
+| `Request_WithExpiredToken_Returns401` | After the clock passes the token's expiry, requests return 401. |
+| `Register_NewUser_Returns201AndUserCanLogIn` | Register returns 201 with `Location`, normalizes the email, trims the display name, assigns the `User` role, and the new user can log in. |
+| `Register_EmailAlreadyRegisteredInAnyCase_Returns409` | Registering an existing email in another letter case returns 409. |
+| `Register_InvalidInput_Returns400ValidationProblemDetails` | Invalid email, short password and blank display name return 400 with the right error key. |
 
 ### Run the tests
 
@@ -222,7 +301,7 @@ Integration tests in `tests/MeetingRoomBooking.Api.IntegrationTests` call the re
 dotnet test
 ```
 
-Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and the `Bookings` table is cleared and the clock is reset before each test so the tests are independent.
+Docker must be running; no database setup is needed. One PostgreSQL container serves the whole run, and before each test the bookings and registered (non-seeded) users are deleted and the clock is reset, so the tests are independent.
 
 The client has unit tests for UTC date handling and error messages: `cd client && npm test -- --watch=false`.
 
