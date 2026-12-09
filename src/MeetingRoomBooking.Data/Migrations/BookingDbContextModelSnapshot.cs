@@ -43,6 +43,9 @@ namespace MeetingRoomBooking.Data.Migrations
                     b.Property<int>("OwnerId")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("PaymentDueAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("RoomId")
                         .HasColumnType("integer");
 
@@ -69,6 +72,9 @@ namespace MeetingRoomBooking.Data.Migrations
 
                     b.HasIndex("OwnerId");
 
+                    b.HasIndex("PaymentDueAtUtc")
+                        .HasFilter("\"Status\" = 'PendingPayment'");
+
                     b.HasIndex("RoomId", "StartUtc");
 
                     b.ToTable("Bookings");
@@ -89,6 +95,10 @@ namespace MeetingRoomBooking.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<decimal?>("PricePerHourEur")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
 
                     b.HasKey("Id");
 
@@ -115,6 +125,13 @@ namespace MeetingRoomBooking.Data.Migrations
                             Id = 3,
                             Capacity = 16,
                             Name = "Andromeda"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Capacity = 10,
+                            Name = "Sirius",
+                            PricePerHourEur = 25.00m
                         });
                 });
 

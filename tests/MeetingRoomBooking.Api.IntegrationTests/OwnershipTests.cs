@@ -37,7 +37,7 @@ public sealed class OwnershipTests : IAsyncLifetime
         Assert.Equal("application/problem+json", cancel.Content.Headers.ContentType?.MediaType);
         var stored = await alice.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
         Assert.NotNull(stored);
-        Assert.Equal("Active", stored.Status);
+        Assert.Equal("Confirmed", stored.Status);
     }
 
     [Fact]

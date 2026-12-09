@@ -2,6 +2,9 @@ namespace MeetingRoomBooking.Core.Enums;
 
 public enum BookingStatus
 {
-    Active,
+    PendingPayment,
+    Confirmed,
     Cancelled,
+    PaymentFailed,
+    Expired,
 }

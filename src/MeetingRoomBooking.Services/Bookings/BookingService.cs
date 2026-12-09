@@ -1,6 +1,7 @@
 using MeetingRoomBooking.Core.Entities;
 using MeetingRoomBooking.Core.Exceptions;
 using MeetingRoomBooking.Core.Repositories;
+using MeetingRoomBooking.Services.Payments;
 using Microsoft.Extensions.Options;
 
 namespace MeetingRoomBooking.Services.Bookings;
@@ -9,19 +10,25 @@ internal sealed class BookingService : IBookingService
 {
     private readonly IBookingRepository _bookingRepository;
     private readonly IRoomRepository _roomRepository;
+    private readonly IBookingExpiryService _expiryService;
     private readonly TimeProvider _timeProvider;
     private readonly BookingOptions _options;
+    private readonly PaymentOptions _paymentOptions;
 
     public BookingService(
         IBookingRepository bookingRepository,
         IRoomRepository roomRepository,
+        IBookingExpiryService expiryService,
         TimeProvider timeProvider,
-        IOptions<BookingOptions> options)
+        IOptions<BookingOptions> options,
+        IOptions<PaymentOptions> paymentOptions)
     {
         _bookingRepository = bookingRepository;
         _roomRepository = roomRepository;
+        _expiryService = expiryService;
         _timeProvider = timeProvider;
         _options = options.Value;
+        _paymentOptions = paymentOptions.Value;
     }
 
     public async Task<Booking> GetByIdAsync(int id, Actor actor, CancellationToken cancellationToken)
@@ -44,21 +51,25 @@ internal sealed class BookingService : IBookingService
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         EnsureWithinTimeLimits(input.StartUtc, input.EndUtc, nowUtc);
 
-        await EnsureRoomExistsAsync(input.RoomId, cancellationToken);
+        var room = await _roomRepository.GetByIdAsync(input.RoomId, cancellationToken)
+            ?? throw RoomNotFound(input.RoomId);
 
-        if (await _bookingRepository.HasActiveOverlapAsync(
-                input.RoomId, input.StartUtc, input.EndUtc, cancellationToken))
+        await _expiryService.ExpireOverdueAsync(room.Id, cancellationToken);
+
+        if (await _bookingRepository.HasSlotOverlapAsync(
+                room.Id, input.StartUtc, input.EndUtc, cancellationToken))
         {
             throw ConflictException.BookingOverlap();
         }
 
         var booking = new Booking(
-            input.RoomId,
+            room.Id,
             actor.UserId,
             input.Title.Trim(),
             input.StartUtc,
             input.EndUtc,
-            nowUtc);
+            nowUtc,
+            room.IsPaid ? nowUtc + _paymentOptions.PendingTimeout : null);
 
         await _bookingRepository.AddAsync(booking, cancellationToken);
 
@@ -78,7 +89,8 @@ internal sealed class BookingService : IBookingService
         var dayStartUtc = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var dayEndUtc = dayStartUtc.AddDays(1);
 
-        return await _bookingRepository.GetActiveOverlappingAsync(roomId, dayStartUtc, dayEndUtc, cancellationToken);
+        return await _bookingRepository.GetSlotHoldingOverlappingAsync(
+            roomId, dayStartUtc, dayEndUtc, cancellationToken);
     }
 
     public async Task<Booking> CancelAsync(int id, Actor actor, CancellationToken cancellationToken)
@@ -99,6 +111,8 @@ internal sealed class BookingService : IBookingService
     }
 
     private static NotFoundException BookingNotFound(int id) => new($"Booking {id} was not found.");
+
+    private static NotFoundException RoomNotFound(int id) => new($"Room {id} was not found.");
 
     private void EnsureWithinTimeLimits(DateTime startUtc, DateTime endUtc, DateTime nowUtc)
     {
@@ -127,7 +141,7 @@ internal sealed class BookingService : IBookingService
     {
         if (!await _roomRepository.ExistsAsync(roomId, cancellationToken))
         {
-            throw new NotFoundException($"Room {roomId} was not found.");
+            throw RoomNotFound(roomId);
         }
     }
 }

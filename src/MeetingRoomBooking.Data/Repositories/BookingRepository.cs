@@ -24,25 +24,25 @@ internal sealed class BookingRepository : IBookingRepository
     public Task<Booking?> GetForUpdateAsync(int id, CancellationToken cancellationToken) =>
         _dbContext.Bookings.FirstOrDefaultAsync(booking => booking.Id == id, cancellationToken);
 
-    public Task<bool> HasActiveOverlapAsync(
+    public Task<bool> HasSlotOverlapAsync(
         int roomId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken) =>
-        _dbContext.Bookings.AnyAsync(
-            booking => booking.RoomId == roomId
-                && booking.Status == BookingStatus.Active
-                && booking.StartUtc < endUtc
-                && startUtc < booking.EndUtc,
-            cancellationToken);
+        SlotHoldingOverlapping(roomId, startUtc, endUtc).AnyAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<Booking>> GetActiveOverlappingAsync(
+    public async Task<IReadOnlyList<Booking>> GetSlotHoldingOverlappingAsync(
         int roomId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken) =>
-        await _dbContext.Bookings
+        await SlotHoldingOverlapping(roomId, fromUtc, toUtc)
             .AsNoTracking()
-            .Where(booking => booking.RoomId == roomId
-                && booking.Status == BookingStatus.Active
-                && booking.StartUtc < toUtc
-                && fromUtc < booking.EndUtc)
             .OrderBy(booking => booking.StartUtc)
             .ThenBy(booking => booking.Id)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<Booking>> GetOverduePendingForUpdateAsync(
+        DateTime nowUtc, int? roomId, CancellationToken cancellationToken) =>
+        await _dbContext.Bookings
+            .Where(booking => booking.Status == BookingStatus.PendingPayment
+                && booking.PaymentDueAtUtc <= nowUtc
+                && (roomId == null || booking.RoomId == roomId))
+            .OrderBy(booking => booking.PaymentDueAtUtc)
             .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<Booking>> GetByOwnerAsync(
@@ -89,7 +89,14 @@ internal sealed class BookingRepository : IBookingRepository
         }
         catch (DbUpdateConcurrencyException)
         {
+            _dbContext.Entry(booking).State = EntityState.Detached;
             throw ConflictException.BookingModifiedConcurrently();
         }
     }
+
+    private IQueryable<Booking> SlotHoldingOverlapping(int roomId, DateTime fromUtc, DateTime toUtc) =>
+        _dbContext.Bookings.Where(booking => booking.RoomId == roomId
+            && (booking.Status == BookingStatus.Confirmed || booking.Status == BookingStatus.PendingPayment)
+            && booking.StartUtc < toUtc
+            && fromUtc < booking.EndUtc);
 }

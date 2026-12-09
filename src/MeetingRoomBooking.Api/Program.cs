@@ -1,3 +1,4 @@
+using MeetingRoomBooking.Api.Bookings;
 using MeetingRoomBooking.Api.Errors;
 using MeetingRoomBooking.Api.Json;
 using MeetingRoomBooking.Api.OpenApi;
@@ -32,6 +33,7 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
 builder.Services.AddServices(builder.Configuration);
 builder.Services.AddData(builder.Configuration);
 builder.Services.AddIntegrations();
+builder.Services.AddHostedService<BookingExpiryWorker>();
 
 var app = builder.Build();
 
