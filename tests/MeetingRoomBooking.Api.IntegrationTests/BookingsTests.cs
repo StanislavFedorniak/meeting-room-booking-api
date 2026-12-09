@@ -85,6 +85,26 @@ public sealed class BookingsTests : IAsyncLifetime
         Assert.Contains(expectedErrorKey, problem.Errors.Keys);
     }
 
+    [Fact]
+    public async Task CancelBooking_AfterStart_Returns409AndKeepsBooking()
+    {
+        using var client = _factory.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        using var create = await PostBookingAsync(client, "Planning", "2026-12-10T10:00:00Z", "2026-12-10T11:00:00Z");
+        var booking = await create.Content.ReadFromJsonAsync<BookingResponse>(ct);
+        Assert.NotNull(booking);
+
+        _factory.Time.UtcNow = new DateTimeOffset(2026, 12, 10, 10, 30, 0, TimeSpan.Zero);
+
+        using var cancel = await client.PostAsync($"/api/bookings/{booking.Id}/cancel", null, ct);
+        Assert.Equal(HttpStatusCode.Conflict, cancel.StatusCode);
+        Assert.Equal(ProblemJson, cancel.Content.Headers.ContentType?.MediaType);
+
+        var stored = await client.GetFromJsonAsync<BookingResponse>($"/api/bookings/{booking.Id}", ct);
+        Assert.NotNull(stored);
+        Assert.Equal("Active", stored.Status);
+    }
+
     private static Task<HttpResponseMessage> PostBookingAsync(HttpClient client, string title, string start, string end) =>
         client.PostAsJsonAsync(
             "/api/bookings",
