@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddDbContext<BookingDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IRoomRepository, RoomRepository>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IUserRepository, UserRepository>();
 
         return services;
     }

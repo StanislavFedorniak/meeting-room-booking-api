@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MeetingRoomBooking.Services\MeetingRoomBooking.Services.csproj" />
     <ProjectReference Include="..\MeetingRoomBooking.Data\MeetingRoomBooking.Data.csproj" />
+    <ProjectReference Include="..\MeetingRoomBooking.Integrations\MeetingRoomBooking.Integrations.csproj" />
   </ItemGroup>
 
 </Project>
